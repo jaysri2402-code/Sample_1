@@ -178,6 +178,20 @@ const levelState = {
   syncIndex: 0,
   timeLimitL8: 90,
   timeOutL8: false,
+  // Level 9: The Celestial Symphony state
+  l9Stage: 1,
+  l9Stars: [
+    { name: 'Polaris', xNorm: 0.25, yNorm: 0.22, isKey: true, identified: false },
+    { name: 'Vega', xNorm: 0.42, yNorm: 0.16, isKey: false, identified: false },
+    { name: 'Altair', xNorm: 0.58, yNorm: 0.18, isKey: true, identified: false },
+    { name: 'Deneb', xNorm: 0.75, yNorm: 0.24, isKey: false, identified: false },
+    { name: 'Rigel', xNorm: 0.34, yNorm: 0.34, isKey: false, identified: false },
+    { name: 'Sirius', xNorm: 0.66, yNorm: 0.34, isKey: true, identified: false },
+  ],
+  l9StarsIdentified: 0,
+  l9Freq: 280,
+  l9TargetFreq: 330,
+  l9Tension: 0.52,
   instruments: [
     { name: 'Astrolabe I', outerAngle: 20, innerAngle: 200, outerCalib: 8, innerCalib: -6, aligned: false },
     { name: 'Astrolabe II', outerAngle: 140, innerAngle: 310, outerCalib: -12, innerCalib: 10, aligned: false },
@@ -587,7 +601,7 @@ function startLevel(levelNum) {
       { id: 1, label: 'Cygnus (225°)', xNorm: 0.78, yNorm: 0.35, collected: false },
       { id: 2, label: 'Aquila (345°)', xNorm: 0.5, yNorm: 0.78, collected: false },
     ];
-  } else {
+  } else if (levelNum === 8) {
     levelState.levelName = 'The Grand Triumvirate';
     levelState.totalObjectives = 3;
     levelState.tolerance = 5.0;
@@ -605,6 +619,29 @@ function startLevel(levelNum) {
     ];
     levelState.outerAngle = levelState.instruments[0].outerAngle;
     levelState.innerAngle = levelState.instruments[0].innerAngle;
+  } else {
+    levelState.levelName = 'The Celestial Symphony';
+    levelState.totalObjectives = 3;
+    levelState.tolerance = 5.0;
+    levelState.ringSpeed = 80;
+    levelState.outerAngle = 30;
+    levelState.innerAngle = 210;
+    levelState.outerTarget = 110;
+    levelState.innerTarget = 290;
+    levelState.l9Stage = 1;
+    levelState.l9StarsIdentified = 0;
+    levelState.l9Freq = 280;
+    levelState.l9TargetFreq = 330;
+    levelState.l9Tension = 0.52;
+    levelState.temperature = 22;
+    levelState.l9Stars = [
+      { name: 'Polaris', xNorm: 0.25, yNorm: 0.22, isKey: true, identified: false },
+      { name: 'Vega', xNorm: 0.42, yNorm: 0.16, isKey: false, identified: false },
+      { name: 'Altair', xNorm: 0.58, yNorm: 0.18, isKey: true, identified: false },
+      { name: 'Deneb', xNorm: 0.75, yNorm: 0.24, isKey: false, identified: false },
+      { name: 'Rigel', xNorm: 0.34, yNorm: 0.34, isKey: false, identified: false },
+      { name: 'Sirius', xNorm: 0.66, yNorm: 0.34, isKey: true, identified: false },
+    ];
   }
 }
 
@@ -711,6 +748,21 @@ function handleMouseDown() {
         ch.freq = ch.min + t * (ch.max - ch.min);
         playTone(ch.freq, 0.16, 0.08, 'sine');
         return;
+      }
+    }
+  }
+
+  if (gameState.screen === 'playing' && !levelState.isComplete && levelState.currentLevel === 9) {
+    for (const s of levelState.l9Stars) {
+      if (s.isKey && !s.identified) {
+        const sx = s.xNorm * gameState.width;
+        const sy = s.yNorm * gameState.height;
+        if (Math.hypot(gameState.mouse.x - sx, gameState.mouse.y - sy) <= 22) {
+          s.identified = true;
+          levelState.l9StarsIdentified++;
+          playTone(523 + levelState.l9StarsIdentified * 90, 0.22, 0.08, 'triangle');
+          return;
+        }
       }
     }
   }
@@ -1146,6 +1198,26 @@ function updateCurrentLevel(dt) {
     levelState.completedObjectives = levelState.syncIndex;
   }
 
+  if (levelState.currentLevel === 9) {
+    levelState.temperature = 26 + Math.sin(levelState.elapsedTime * 0.45) * 8;
+    if (gameState.keys['KeyW']) levelState.l9Tension = Math.min(1, levelState.l9Tension + 0.4 * dt);
+    if (gameState.keys['KeyS']) levelState.l9Tension = Math.max(0, levelState.l9Tension - 0.4 * dt);
+    if (gameState.keys['KeyQ']) levelState.l9Freq = Math.max(220, levelState.l9Freq - 55 * dt);
+    if (gameState.keys['KeyE']) levelState.l9Freq = Math.min(440, levelState.l9Freq + 55 * dt);
+
+    const tensionOk = levelState.l9Tension >= 0.38 && levelState.l9Tension <= 0.68;
+    const freqOk = Math.abs(levelState.l9Freq - levelState.l9TargetFreq) <= 8;
+    const thermalDrift = (levelState.temperature - 22) * 0.6;
+    levelState.outerAligned =
+      angleDiff(levelState.outerAngle + thermalDrift, levelState.outerTarget) <= levelState.tolerance;
+    levelState.innerAligned =
+      angleDiff(levelState.innerAngle - thermalDrift, levelState.innerTarget) <= levelState.tolerance;
+    levelState.completedObjectives =
+      (levelState.l9StarsIdentified === 3 ? 1 : 0) +
+      (levelState.outerAligned && levelState.innerAligned ? 1 : 0) +
+      (tensionOk && freqOk ? 1 : 0);
+  }
+
   const allAligned =
     levelState.currentLevel === 1 || levelState.currentLevel === 5
       ? levelState.outerAligned && levelState.innerAligned
@@ -1160,7 +1232,14 @@ function updateCurrentLevel(dt) {
               levelState.innerAligned
             : levelState.currentLevel === 8
               ? levelState.syncIndex >= 3 && levelState.instruments.every((inst) => inst.aligned)
-              : levelState.triangulationSuccess;
+              : levelState.currentLevel === 9
+                ? levelState.l9StarsIdentified === 3 &&
+                  levelState.outerAligned &&
+                  levelState.innerAligned &&
+                  levelState.l9Tension >= 0.38 &&
+                  levelState.l9Tension <= 0.68 &&
+                  Math.abs(levelState.l9Freq - levelState.l9TargetFreq) <= 8
+                : levelState.triangulationSuccess;
 
   if (allAligned && !levelState.obsFailed) {
     levelState.completionHoldTime += dt;
@@ -1229,6 +1308,13 @@ function updateCurrentLevel(dt) {
         levelState.innerTarget = 300;
         levelState.completionHoldTime = 0;
         playTone(523, 0.28, 0.09, 'triangle');
+      } else if (levelState.currentLevel === 9 && levelState.l9Stage < 2) {
+        levelState.l9Stage++;
+        levelState.outerTarget = 55;
+        levelState.innerTarget = 235;
+        levelState.l9TargetFreq = 396;
+        levelState.completionHoldTime = 0;
+        playTone(587, 0.28, 0.09, 'triangle');
       } else if (levelState.currentLevel === 5 && levelState.tempStage < 3) {
         levelState.tempStage++;
         levelState.outerTarget = normalizeAngle(levelState.outerTarget + 65);
@@ -1251,6 +1337,8 @@ function updateCurrentLevel(dt) {
           playerState.unlockedLevels = 7;
         } else if (levelState.currentLevel === 7 && playerState.unlockedLevels < 8) {
           playerState.unlockedLevels = 8;
+        } else if (levelState.currentLevel === 8 && playerState.unlockedLevels < 9) {
+          playerState.unlockedLevels = 9;
         }
         playChordChime();
       }
@@ -2642,6 +2730,42 @@ function renderAstrolabePuzzle(w, h) {
   }
   }
 
+  // Level 9: Large 6-star constellation & key reference star identification
+  if (levelState.currentLevel === 9) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(212, 175, 55, 0.22)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    levelState.l9Stars.forEach((s, i) => {
+      const sx = s.xNorm * w;
+      const sy = s.yNorm * h;
+      if (i === 0) ctx.moveTo(sx, sy);
+      else ctx.lineTo(sx, sy);
+    });
+    ctx.stroke();
+
+    for (const s of levelState.l9Stars) {
+      const sx = s.xNorm * w;
+      const sy = s.yNorm * h;
+      ctx.fillStyle = s.identified ? '#82e6aa' : s.isKey ? CONFIG.palette.brassLight : 'rgba(244, 241, 222, 0.55)';
+      ctx.beginPath();
+      ctx.arc(sx, sy, s.isKey ? 8 : 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      if (s.isKey && !s.identified) {
+        ctx.strokeStyle = CONFIG.palette.brassLight;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 14 + Math.sin(gameState.time * 4) * 2, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.fillStyle = s.identified ? '#82e6aa' : CONFIG.palette.textSecondary;
+      ctx.font = `11px ${CONFIG.fonts.ui}`;
+      ctx.textAlign = 'center';
+      ctx.fillText(s.name, sx, sy - 16);
+    }
+    ctx.restore();
+  }
+
   // Subtle dark backing plate with rotating celestial reference ring
   ctx.save();
   ctx.fillStyle = 'rgba(8, 12, 26, 0.72)';
@@ -3317,9 +3441,16 @@ function renderLevelCompleteScreen(w, h) {
     drawButton('menuComplete', w * 0.5 + 15, panelY + panelH - 72, 190, 44, 'MAIN MENU', () => {
       setScreen('title');
     });
+  } else if (levelState.currentLevel === 8) {
+    drawButton('nextLevel9', w * 0.5 - 205, panelY + panelH - 72, 190, 44, 'NEXT: LEVEL 9', () => {
+      startLevel(9);
+    });
+    drawButton('menuComplete', w * 0.5 + 15, panelY + panelH - 72, 190, 44, 'MAIN MENU', () => {
+      setScreen('title');
+    });
   } else {
     drawButton('replay', w * 0.5 - 205, panelY + panelH - 72, 190, 44, 'PLAY AGAIN', () => {
-      startLevel(8);
+      startLevel(9);
     });
     drawButton('menuComplete', w * 0.5 + 15, panelY + panelH - 72, 190, 44, 'MAIN MENU', () => {
       setScreen('title');
@@ -4030,6 +4161,34 @@ function renderPlayingScreen(w, h) {
         iy + 17
       );
     });
+    ctx.restore();
+  }
+
+  if (levelState.currentLevel === 9 && !levelState.isComplete) {
+    const panelX = w - 285;
+    const panelY = 90;
+    ctx.save();
+    ctx.fillStyle = CONFIG.palette.panelBg;
+    ctx.strokeStyle = CONFIG.palette.panelBorder;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(panelX, panelY, 265, 165, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = CONFIG.palette.brassLight;
+    ctx.font = `600 13px ${CONFIG.fonts.display}`;
+    ctx.fillText(`SYMPHONY HUD • STAGE ${levelState.l9Stage}/2`, panelX + 16, panelY + 26);
+
+    ctx.fillStyle = levelState.l9StarsIdentified === 3 ? '#82e6aa' : CONFIG.palette.textPrimary;
+    ctx.font = `13px ${CONFIG.fonts.ui}`;
+    ctx.fillText(`Key Stars ID'd: ${levelState.l9StarsIdentified}/3 (Click halos)`, panelX + 16, panelY + 54);
+    ctx.fillStyle = Math.abs(levelState.l9Freq - levelState.l9TargetFreq) <= 8 ? '#82e6aa' : CONFIG.palette.textPrimary;
+    ctx.fillText(`Freq (Q/E): ${Math.round(levelState.l9Freq)} / ${levelState.l9TargetFreq} Hz`, panelX + 16, panelY + 80);
+    ctx.fillStyle = levelState.l9Tension >= 0.38 && levelState.l9Tension <= 0.68 ? '#82e6aa' : '#ff8c69';
+    ctx.fillText(`Tension (W/S): ${Math.round(levelState.l9Tension * 100)}% (38-68%)`, panelX + 16, panelY + 106);
+    ctx.fillStyle = CONFIG.palette.textSecondary;
+    ctx.fillText(`Workshop Temp: ${Math.round(levelState.temperature)}°C`, panelX + 16, panelY + 132);
     ctx.restore();
   }
 
