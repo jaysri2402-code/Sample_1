@@ -126,6 +126,13 @@ const levelState = {
   sequenceIndex: 0,
   penaltyFlashTimer: 0,
   finalTriangulationReady: false,
+  // Level 4: The Moving Observatory state
+  obsX: 0,
+  obsY: 0,
+  obsVx: 0,
+  obsVy: 0,
+  obsStarDrift: 0,
+  obsCollisionFlash: 0,
 };
 
 // ============================================================================
@@ -344,9 +351,9 @@ function getSoundboardLayout(w, h) {
 }
 
 function getAstrolabeGeometry(w, h) {
-  const cx = w * 0.5;
-  const cy = h * 0.5;
-  const outerRadius = Math.min(w, h) * 0.26;
+  const cx = levelState.currentLevel === 4 ? levelState.obsX : w * 0.5;
+  const cy = levelState.currentLevel === 4 ? levelState.obsY : h * 0.5;
+  const outerRadius = Math.min(w, h) * (levelState.currentLevel === 4 ? 0.21 : 0.26);
   const middleRadius = outerRadius * 0.74;
   const innerRadius = outerRadius * 0.48;
   return { cx, cy, outerRadius, middleRadius, innerRadius };
@@ -358,6 +365,9 @@ function attemptLevel3Lock() {
   if (levelState.finalTriangulationReady) {
     levelState.isComplete = true;
     playerState.score += 350;
+    if (playerState.unlockedLevels < 4) {
+      playerState.unlockedLevels = 4;
+    }
     playChordChime();
     return;
   }
@@ -415,7 +425,7 @@ function startLevel(levelNum) {
     levelState.outerAligned = false;
     levelState.middleAligned = false;
     levelState.innerAligned = false;
-  } else {
+  } else if (levelNum === 3) {
     levelState.levelName = 'Harmonic Resonance';
     levelState.totalObjectives = 3;
     levelState.activeSliderIndex = -1;
@@ -437,6 +447,24 @@ function startLevel(levelNum) {
       { name: 'Tenor (Altair)', freq: 375, target: 330 + jitter(), min: 250, max: 420, aligned: false, locked: false },
       { name: 'Treble (Deneb)', freq: 495, target: 440 + jitter(), min: 360, max: 540, aligned: false, locked: false },
     ];
+  } else {
+    levelState.levelName = 'The Moving Observatory';
+    levelState.totalObjectives = 2;
+    levelState.tolerance = 5.5;
+    levelState.ringSpeed = 80;
+    levelState.outerAngle = 20;
+    levelState.innerAngle = 200;
+    levelState.outerTarget = 90;
+    levelState.innerTarget = 270;
+    levelState.outerAligned = false;
+    levelState.middleAligned = true;
+    levelState.innerAligned = false;
+    levelState.obsX = gameState.width * 0.5;
+    levelState.obsY = gameState.height * 0.5;
+    levelState.obsVx = 0;
+    levelState.obsVy = 0;
+    levelState.obsStarDrift = 0;
+    levelState.obsCollisionFlash = 0;
   }
 }
 
@@ -690,6 +718,35 @@ function updateCurrentLevel(dt) {
     return;
   }
 
+  if (levelState.currentLevel === 4) {
+    // Horizontal & vertical moving astrolabe platform
+    const prevX = levelState.obsX;
+    const prevY = levelState.obsY;
+    const ampX = Math.min(180, gameState.width * 0.18);
+    const ampY = Math.min(90, gameState.height * 0.11);
+    levelState.obsX = gameState.width * 0.5 + Math.sin(levelState.elapsedTime * 0.7) * ampX;
+    levelState.obsY = gameState.height * 0.48 + Math.sin(levelState.elapsedTime * 1.15) * ampY;
+    levelState.obsVx = (levelState.obsX - prevX) / Math.max(dt, 0.001);
+    levelState.obsVy = (levelState.obsY - prevY) / Math.max(dt, 0.001);
+
+    // Moving star markers
+    levelState.obsStarDrift = (levelState.elapsedTime * 18) % 360;
+    levelState.outerTarget = normalizeAngle(90 + levelState.obsStarDrift);
+    levelState.innerTarget = normalizeAngle(270 - levelState.obsStarDrift);
+
+    // Collision detection against two drifting observatory hazard beams
+    if (levelState.obsCollisionFlash > 0) {
+      levelState.obsCollisionFlash = Math.max(0, levelState.obsCollisionFlash - dt);
+    }
+    const { outerRadius } = getAstrolabeGeometry(gameState.width, gameState.height);
+    const beamY = gameState.height * 0.28 + Math.sin(levelState.elapsedTime * 1.6) * 50;
+    const beamX = gameState.width * 0.5 + Math.cos(levelState.elapsedTime * 0.9) * (gameState.width * 0.26);
+    if (Math.hypot(levelState.obsX - beamX, levelState.obsY - beamY) < outerRadius + 24) {
+      levelState.obsCollisionFlash = 0.35;
+      levelState.completionHoldTime = 0;
+    }
+  }
+
   // Keyboard controls: A/D for Outer, W/S for Middle (Level 2+), ArrowLeft/ArrowRight for Inner
   if (gameState.keys['KeyA']) {
     levelState.outerAngle = normalizeAngle(levelState.outerAngle - levelState.ringSpeed * dt);
@@ -721,18 +778,18 @@ function updateCurrentLevel(dt) {
   levelState.innerAligned =
     angleDiff(levelState.innerAngle, levelState.innerTarget) <= levelState.tolerance;
 
-  if (levelState.currentLevel === 1) {
-    levelState.completedObjectives =
-      (levelState.outerAligned ? 1 : 0) + (levelState.innerAligned ? 1 : 0);
-  } else {
+  if (levelState.currentLevel === 2 || levelState.currentLevel === 3) {
     levelState.completedObjectives =
       (levelState.outerAligned ? 1 : 0) +
       (levelState.middleAligned ? 1 : 0) +
       (levelState.innerAligned ? 1 : 0);
+  } else {
+    levelState.completedObjectives =
+      (levelState.outerAligned ? 1 : 0) + (levelState.innerAligned ? 1 : 0);
   }
 
   const allAligned =
-    levelState.currentLevel === 1
+    levelState.currentLevel === 1 || levelState.currentLevel === 4
       ? levelState.outerAligned && levelState.innerAligned
       : levelState.triangulationSuccess;
 
@@ -1101,9 +1158,19 @@ function renderTitleScreen(w, h) {
         levelState.currentLevel = 3;
         setScreen('playing');
       });
-      drawButton('instructions', btnX, h * 0.58 + 168, btnW, btnH, 'INSTRUCTIONS', () => {
-        setScreen('instructions');
-      });
+      if (playerState.unlockedLevels >= 4) {
+        drawButton('startL4', btnX, h * 0.58 + 168, btnW, btnH, 'PLAY LEVEL 4', () => {
+          levelState.currentLevel = 4;
+          setScreen('playing');
+        });
+        drawButton('instructions', btnX, h * 0.58 + 224, btnW, btnH, 'INSTRUCTIONS', () => {
+          setScreen('instructions');
+        });
+      } else {
+        drawButton('instructions', btnX, h * 0.58 + 168, btnW, btnH, 'INSTRUCTIONS', () => {
+          setScreen('instructions');
+        });
+      }
     } else {
       drawButton('instructions', btnX, h * 0.58 + 112, btnW, btnH, 'INSTRUCTIONS', () => {
         setScreen('instructions');
@@ -1250,6 +1317,40 @@ function renderInteractiveRing(cx, cy, radius, angleDeg, isAligned, isActive) {
 function renderAstrolabePuzzle(w, h) {
   const { cx, cy, outerRadius, middleRadius, innerRadius } = getAstrolabeGeometry(w, h);
 
+  // Level 4: Moving observatory platform, hazard orb, and movement indicator animations
+  if (levelState.currentLevel === 4) {
+    ctx.save();
+    // Moving platform rail & brass carriage
+    ctx.strokeStyle = levelState.obsCollisionFlash > 0 ? '#ff6b6b' : 'rgba(212, 175, 55, 0.35)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(cx, cy, outerRadius + 36, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Velocity movement indicator arrow
+    const vLen = Math.min(55, Math.hypot(levelState.obsVx, levelState.obsVy) * 0.35);
+    if (vLen > 4) {
+      const vAngle = Math.atan2(levelState.obsVy, levelState.obsVx);
+      const ax = cx + Math.cos(vAngle) * (outerRadius + 40);
+      const ay = cy + Math.sin(vAngle) * (outerRadius + 40);
+      ctx.strokeStyle = CONFIG.palette.brassLight;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(ax + Math.cos(vAngle) * vLen, ay + Math.sin(vAngle) * vLen);
+      ctx.stroke();
+    }
+
+    // Drifting collision hazard orb
+    const beamY = h * 0.28 + Math.sin(levelState.elapsedTime * 1.6) * 50;
+    const beamX = w * 0.5 + Math.cos(levelState.elapsedTime * 0.9) * (w * 0.26);
+    ctx.fillStyle = levelState.obsCollisionFlash > 0 ? '#ff6b6b' : 'rgba(255, 120, 90, 0.8)';
+    ctx.beginPath();
+    ctx.arc(beamX, beamY, 16, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
   // Subtle dark backing plate with rotating celestial reference ring
   ctx.save();
   ctx.fillStyle = 'rgba(8, 12, 26, 0.72)';
@@ -1328,7 +1429,7 @@ function renderAstrolabePuzzle(w, h) {
   );
 
   // Level 2: Bearing guide lines, selectable star halos, and triangulation feedback
-  if (levelState.currentLevel >= 2) {
+  if (levelState.currentLevel === 2) {
     const { starsData, dirs } = computeLevel2Triangulation(w, h);
     const rayLength = outerRadius * 1.45;
 
@@ -1451,9 +1552,16 @@ function renderLevelCompleteScreen(w, h) {
     drawButton('menuComplete', w * 0.5 + 15, panelY + panelH - 72, 190, 44, 'MAIN MENU', () => {
       setScreen('title');
     });
+  } else if (levelState.currentLevel === 3) {
+    drawButton('nextLevel4', w * 0.5 - 205, panelY + panelH - 72, 190, 44, 'NEXT: LEVEL 4', () => {
+      startLevel(4);
+    });
+    drawButton('menuComplete', w * 0.5 + 15, panelY + panelH - 72, 190, 44, 'MAIN MENU', () => {
+      setScreen('title');
+    });
   } else {
     drawButton('replay', w * 0.5 - 205, panelY + panelH - 72, 190, 44, 'PLAY AGAIN', () => {
-      startLevel(3);
+      startLevel(4);
     });
     drawButton('menuComplete', w * 0.5 + 15, panelY + panelH - 72, 190, 44, 'MAIN MENU', () => {
       setScreen('title');
