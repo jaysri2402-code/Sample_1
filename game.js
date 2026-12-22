@@ -113,6 +113,15 @@ const levelState = {
   triangulationError: 999,
   triangulationSuccess: false,
   completionAnimProgress: 0,
+  // Level 3 acoustic soundboard state
+  isMuted: false,
+  channels: [
+    { name: 'Bass (Vega)', freq: 185, target: 220, min: 150, max: 300, aligned: false },
+    { name: 'Tenor (Altair)', freq: 375, target: 330, min: 250, max: 420, aligned: false },
+    { name: 'Treble (Deneb)', freq: 495, target: 440, min: 360, max: 540, aligned: false },
+  ],
+  freqTolerance: 6,
+  activeSliderIndex: -1,
 };
 
 // ============================================================================
@@ -161,7 +170,46 @@ function initEnvironment() {
 }
 
 // ============================================================================
-// 4. INPUT & RESPONSIVE CANVAS SETUP
+// 3B. WEB AUDIO SOUND ENGINE
+// ============================================================================
+let audioCtx = null;
+
+function ensureAudioContext() {
+  if (!audioCtx && (window.AudioContext || window.webkitAudioContext)) {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    audioCtx = new Ctx();
+  }
+  if (audioCtx && audioCtx.state === 'suspended') {
+    audioCtx.resume();
+  }
+}
+
+function playTone(freq, duration = 0.14, volume = 0.08, type = 'sine') {
+  if (levelState.isMuted) return;
+  ensureAudioContext();
+  if (!audioCtx) return;
+
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+
+  gain.gain.setValueAtTime(0.001, audioCtx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(volume, audioCtx.currentTime + 0.02);
+  gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + duration);
+
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+  osc.start();
+  osc.stop(audioCtx.currentTime + duration);
+}
+
+function playChordChime() {
+  if (levelState.isMuted) return;
+  [220, 330, 440].forEach((f, idx) => {
+    setTimeout(() => playTone(f, 0.45, 0.07, 'triangle'), idx * 85);
+  });
+}
 // ============================================================================
 function resizeCanvas() {
   gameState.dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -281,6 +329,16 @@ function computeLevel2Triangulation(w, h) {
   return { starsData, dirs };
 }
 
+function getSoundboardLayout(w, h) {
+  const boardW = Math.min(620, w * 0.88);
+  const boardH = 210;
+  const boardX = w * 0.5 - boardW / 2;
+  const boardY = h * 0.56;
+  const sliderX = boardX + 165;
+  const sliderW = boardW - 255;
+  return { boardX, boardY, boardW, boardH, sliderX, sliderW };
+}
+
 function getAstrolabeGeometry(w, h) {
   const cx = w * 0.5;
   const cy = h * 0.5;
@@ -311,7 +369,7 @@ function startLevel(levelNum) {
     levelState.outerAligned = false;
     levelState.middleAligned = true;
     levelState.innerAligned = false;
-  } else {
+  } else if (levelNum === 2) {
     levelState.levelName = 'Celestial Triad';
     levelState.totalObjectives = 3;
     levelState.tolerance = 3.5;
@@ -325,6 +383,15 @@ function startLevel(levelNum) {
     levelState.outerAligned = false;
     levelState.middleAligned = false;
     levelState.innerAligned = false;
+  } else {
+    levelState.levelName = 'Harmonic Resonance';
+    levelState.totalObjectives = 3;
+    levelState.activeSliderIndex = -1;
+    levelState.channels = [
+      { name: 'Bass (Vega)', freq: 185, target: 220, min: 150, max: 300, aligned: false },
+      { name: 'Tenor (Altair)', freq: 375, target: 330, min: 250, max: 420, aligned: false },
+      { name: 'Treble (Deneb)', freq: 495, target: 440, min: 360, max: 540, aligned: false },
+    ];
   }
 }
 
@@ -332,6 +399,28 @@ function handleMouseMove(event) {
   const rect = canvas.getBoundingClientRect();
   gameState.mouse.x = event.clientX - rect.left;
   gameState.mouse.y = event.clientY - rect.top;
+
+  if (gameState.screen === 'playing' && !levelState.isComplete && levelState.currentLevel === 3) {
+    const { boardY, sliderX, sliderW } = getSoundboardLayout(gameState.width, gameState.height);
+    if (levelState.activeSliderIndex >= 0) {
+      const ch = levelState.channels[levelState.activeSliderIndex];
+      const t = Math.min(1, Math.max(0, (gameState.mouse.x - sliderX) / sliderW));
+      ch.freq = ch.min + t * (ch.max - ch.min);
+      canvas.style.cursor = 'grabbing';
+      return;
+    }
+    for (let i = 0; i < 3; i++) {
+      const sy = boardY + 46 + i * 58;
+      if (
+        gameState.mouse.x >= sliderX - 14 &&
+        gameState.mouse.x <= sliderX + sliderW + 14 &&
+        Math.abs(gameState.mouse.y - sy) <= 18
+      ) {
+        canvas.style.cursor = 'pointer';
+        return;
+      }
+    }
+  }
 
   if (gameState.screen === 'playing' && !levelState.isComplete) {
     const { cx, cy, outerRadius, middleRadius, innerRadius } = getAstrolabeGeometry(
@@ -394,6 +483,25 @@ function handleMouseDown() {
     }
   }
 
+  if (gameState.screen === 'playing' && !levelState.isComplete && levelState.currentLevel === 3) {
+    const { boardY, sliderX, sliderW } = getSoundboardLayout(gameState.width, gameState.height);
+    for (let i = 0; i < 3; i++) {
+      const sy = boardY + 46 + i * 58;
+      if (
+        gameState.mouse.x >= sliderX - 14 &&
+        gameState.mouse.x <= sliderX + sliderW + 14 &&
+        Math.abs(gameState.mouse.y - sy) <= 18
+      ) {
+        levelState.activeSliderIndex = i;
+        const ch = levelState.channels[i];
+        const t = Math.min(1, Math.max(0, (gameState.mouse.x - sliderX) / sliderW));
+        ch.freq = ch.min + t * (ch.max - ch.min);
+        playTone(ch.freq, 0.16, 0.08, 'sine');
+        return;
+      }
+    }
+  }
+
   if (gameState.screen === 'playing' && !levelState.isComplete && levelState.currentLevel >= 2) {
     const { cx, cy, outerRadius, middleRadius, innerRadius } = getAstrolabeGeometry(
       gameState.width,
@@ -430,6 +538,10 @@ function handleMouseDown() {
 
 function handleMouseUp() {
   gameState.mouse.isDown = false;
+  if (levelState.activeSliderIndex >= 0) {
+    levelState.activeSliderIndex = -1;
+    canvas.style.cursor = 'default';
+  }
   if (levelState.activeDragRing) {
     levelState.activeDragRing = null;
     canvas.style.cursor = levelState.hoveredRing ? 'grab' : 'default';
@@ -439,6 +551,9 @@ function handleMouseUp() {
 function handleKeyDown(event) {
   gameState.keys[event.code] = true;
 
+  if (event.code === 'KeyM') {
+    levelState.isMuted = !levelState.isMuted;
+  }
   if (event.code === 'Digit1') levelState.selectedStarIndex = 0;
   if (event.code === 'Digit2') levelState.selectedStarIndex = 1;
   if (event.code === 'Digit3') levelState.selectedStarIndex = 2;
@@ -489,10 +604,50 @@ function updateDustMotes(dt) {
   }
 }
 
+function updateLevel3(dt) {
+  const rate = 65 * dt;
+  if (gameState.keys['KeyA']) levelState.channels[0].freq -= rate;
+  if (gameState.keys['KeyD']) levelState.channels[0].freq += rate;
+  if (gameState.keys['KeyW']) levelState.channels[1].freq -= rate;
+  if (gameState.keys['KeyS']) levelState.channels[1].freq += rate;
+  if (gameState.keys['ArrowLeft']) levelState.channels[2].freq -= rate;
+  if (gameState.keys['ArrowRight']) levelState.channels[2].freq += rate;
+
+  let alignedCount = 0;
+  for (const ch of levelState.channels) {
+    ch.freq = Math.min(ch.max, Math.max(ch.min, ch.freq));
+    const wasAligned = ch.aligned;
+    ch.aligned = Math.abs(ch.freq - ch.target) <= levelState.freqTolerance;
+    if (!wasAligned && ch.aligned) {
+      playTone(ch.target, 0.25, 0.09, 'triangle');
+    }
+    if (ch.aligned) alignedCount++;
+  }
+  levelState.completedObjectives = alignedCount;
+
+  if (alignedCount === 3) {
+    levelState.completionHoldTime += dt;
+    levelState.completionAnimProgress = Math.min(1, levelState.completionHoldTime / 0.75);
+    if (levelState.completionHoldTime >= 0.75) {
+      levelState.isComplete = true;
+      playerState.score += 300;
+      playChordChime();
+    }
+  } else {
+    levelState.completionHoldTime = 0;
+    levelState.completionAnimProgress = 0;
+  }
+}
+
 function updateCurrentLevel(dt) {
   if (gameState.screen !== 'playing' || levelState.isPaused || levelState.isComplete) return;
 
   levelState.elapsedTime += dt;
+
+  if (levelState.currentLevel === 3) {
+    updateLevel3(dt);
+    return;
+  }
 
   // Keyboard controls: A/D for Outer, W/S for Middle (Level 2+), ArrowLeft/ArrowRight for Inner
   if (gameState.keys['KeyA']) {
@@ -548,7 +703,10 @@ function updateCurrentLevel(dt) {
       playerState.score += levelState.currentLevel * 100;
       if (levelState.currentLevel === 1 && playerState.unlockedLevels < 2) {
         playerState.unlockedLevels = 2;
+      } else if (levelState.currentLevel === 2 && playerState.unlockedLevels < 3) {
+        playerState.unlockedLevels = 3;
       }
+      playChordChime();
     }
   } else {
     levelState.completionHoldTime = 0;
@@ -893,13 +1051,23 @@ function renderTitleScreen(w, h) {
   });
 
   if (playerState.unlockedLevels >= 2) {
-    drawButton('startL2', btnX, h * 0.58 + 60, btnW, btnH, 'PLAY LEVEL 2', () => {
+    drawButton('startL2', btnX, h * 0.58 + 56, btnW, btnH, 'PLAY LEVEL 2', () => {
       levelState.currentLevel = 2;
       setScreen('playing');
     });
-    drawButton('instructions', btnX, h * 0.58 + 120, btnW, btnH, 'INSTRUCTIONS', () => {
-      setScreen('instructions');
-    });
+    if (playerState.unlockedLevels >= 3) {
+      drawButton('startL3', btnX, h * 0.58 + 112, btnW, btnH, 'PLAY LEVEL 3', () => {
+        levelState.currentLevel = 3;
+        setScreen('playing');
+      });
+      drawButton('instructions', btnX, h * 0.58 + 168, btnW, btnH, 'INSTRUCTIONS', () => {
+        setScreen('instructions');
+      });
+    } else {
+      drawButton('instructions', btnX, h * 0.58 + 112, btnW, btnH, 'INSTRUCTIONS', () => {
+        setScreen('instructions');
+      });
+    }
   } else {
     drawButton('instructions', btnX, h * 0.58 + 64, btnW, btnH, 'INSTRUCTIONS', () => {
       setScreen('instructions');
@@ -1235,9 +1403,16 @@ function renderLevelCompleteScreen(w, h) {
     drawButton('menuComplete', w * 0.5 + 15, panelY + panelH - 72, 190, 44, 'MAIN MENU', () => {
       setScreen('title');
     });
+  } else if (levelState.currentLevel === 2) {
+    drawButton('nextLevel3', w * 0.5 - 205, panelY + panelH - 72, 190, 44, 'NEXT: LEVEL 3', () => {
+      startLevel(3);
+    });
+    drawButton('menuComplete', w * 0.5 + 15, panelY + panelH - 72, 190, 44, 'MAIN MENU', () => {
+      setScreen('title');
+    });
   } else {
     drawButton('replay', w * 0.5 - 205, panelY + panelH - 72, 190, 44, 'PLAY AGAIN', () => {
-      startLevel(2);
+      startLevel(3);
     });
     drawButton('menuComplete', w * 0.5 + 15, panelY + panelH - 72, 190, 44, 'MAIN MENU', () => {
       setScreen('title');
@@ -1245,8 +1420,105 @@ function renderLevelCompleteScreen(w, h) {
   }
 }
 
+function renderLevel3(w, h) {
+  const { boardX, boardY, boardW, boardH, sliderX, sliderW } = getSoundboardLayout(w, h);
+  const starPositions = [
+    { x: w * 0.28, y: h * 0.24, label: 'VEGA (220 Hz)' },
+    { x: w * 0.5, y: h * 0.16, label: 'ALTAIR (330 Hz)' },
+    { x: w * 0.72, y: h * 0.24, label: 'DENEB (440 Hz)' },
+  ];
+
+  // Star bearing connections from soundboard to celestial stars
+  levelState.channels.forEach((ch, idx) => {
+    const star = starPositions[idx];
+    const originX = boardX + ((idx + 1) * boardW) / 4;
+    const originY = boardY;
+
+    ctx.save();
+    ctx.strokeStyle = ch.aligned ? 'rgba(130, 230, 170, 0.75)' : 'rgba(230, 194, 101, 0.25)';
+    ctx.lineWidth = ch.aligned ? 2.5 : 1.2;
+    ctx.setLineDash(ch.aligned ? [] : [5, 6]);
+    ctx.beginPath();
+    ctx.moveTo(originX, originY);
+    ctx.lineTo(star.x, star.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Star node
+    ctx.fillStyle = ch.aligned ? '#82e6aa' : CONFIG.palette.candleCore;
+    ctx.shadowColor = ch.aligned ? '#82e6aa' : CONFIG.palette.brassLight;
+    ctx.shadowBlur = ch.aligned ? 18 : 10;
+    ctx.beginPath();
+    ctx.arc(star.x, star.y, ch.aligned ? 9 : 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+
+    ctx.fillStyle = ch.aligned ? '#82e6aa' : CONFIG.palette.textPrimary;
+    ctx.font = `600 12px ${CONFIG.fonts.ui}`;
+    ctx.textAlign = 'center';
+    ctx.fillText(star.label, star.x, star.y - 16);
+    ctx.restore();
+  });
+
+  // Wooden Acoustic Soundboard Panel
+  ctx.save();
+  ctx.fillStyle = CONFIG.palette.panelBg;
+  ctx.strokeStyle = CONFIG.palette.panelBorder;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(boardX, boardY, boardW, boardH, 12);
+  ctx.fill();
+  ctx.stroke();
+
+  // Render each channel: label, interactive slider, and live waveform animation
+  levelState.channels.forEach((ch, idx) => {
+    const sy = boardY + 46 + idx * 58;
+    const t = (ch.freq - ch.min) / (ch.max - ch.min);
+    const knobX = sliderX + t * sliderW;
+
+    // Channel label
+    ctx.fillStyle = ch.aligned ? '#82e6aa' : CONFIG.palette.textPrimary;
+    ctx.font = `600 13px ${CONFIG.fonts.ui}`;
+    ctx.textAlign = 'left';
+    ctx.fillText(`${ch.name}`, boardX + 18, sy - 6);
+    ctx.fillStyle = CONFIG.palette.textSecondary;
+    ctx.font = `12px ${CONFIG.fonts.ui}`;
+    ctx.fillText(`${Math.round(ch.freq)} Hz / ${ch.target} Hz`, boardX + 18, sy + 12);
+
+    // Animated waveform behind slider
+    ctx.strokeStyle = ch.aligned ? 'rgba(130, 230, 170, 0.7)' : 'rgba(230, 194, 101, 0.45)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    const waveFreq = ch.freq / 38;
+    for (let px = 0; px <= sliderW; px += 4) {
+      const wy = sy + Math.sin((px / sliderW) * waveFreq + gameState.time * 8) * (ch.aligned ? 10 : 7);
+      if (px === 0) ctx.moveTo(sliderX + px, wy);
+      else ctx.lineTo(sliderX + px, wy);
+    }
+    ctx.stroke();
+
+    // Slider track & brass knob
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(sliderX, sy);
+    ctx.lineTo(sliderX + sliderW, sy);
+    ctx.stroke();
+
+    ctx.fillStyle = ch.aligned ? '#82e6aa' : CONFIG.palette.brassLight;
+    ctx.beginPath();
+    ctx.arc(knobX, sy, 9, 0, Math.PI * 2);
+    ctx.fill();
+  });
+  ctx.restore();
+}
+
 function renderPlayingScreen(w, h) {
-  renderAstrolabePuzzle(w, h);
+  if (levelState.currentLevel === 3) {
+    renderLevel3(w, h);
+  } else {
+    renderAstrolabePuzzle(w, h);
+  }
 
   // HUD displaying ring angles, timer & alignment progress
   const hudH = levelState.currentLevel === 1 ? 136 : 162;
@@ -1339,6 +1611,10 @@ function renderPlayingScreen(w, h) {
     ctx.fillText(tutText, w * 0.5, tutY + 31);
     ctx.restore();
   }
+
+  drawButton('mute', w - 250, 20, 110, 38, levelState.isMuted ? 'UNMUTE' : 'MUTE', () => {
+    levelState.isMuted = !levelState.isMuted;
+  });
 
   drawButton('menu', w - 130, 20, 110, 38, 'MENU', () => {
     setScreen('title');
