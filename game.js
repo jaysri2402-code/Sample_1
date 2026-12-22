@@ -166,6 +166,13 @@ const levelState = {
     { id: 2, label: 'Aquila (345°)', xNorm: 0.5, yNorm: 0.78, collected: false },
   ],
   fragmentsCollected: 0,
+  invalidMarkers: [
+    { label: 'Mirage (60°)', xNorm: 0.25, yNorm: 0.72 },
+    { label: 'Ghost (175°)', xNorm: 0.76, yNorm: 0.7 },
+  ],
+  mapStage: 1,
+  mapAttemptsLeft: 4,
+  mapFailed: false,
 };
 
 // ============================================================================
@@ -562,6 +569,9 @@ function startLevel(levelNum) {
     levelState.middleAligned = false;
     levelState.innerAligned = false;
     levelState.fragmentsCollected = 0;
+    levelState.mapStage = 1;
+    levelState.mapAttemptsLeft = 4;
+    levelState.mapFailed = false;
     levelState.fragments = [
       { id: 0, label: 'Lyra (105°)', xNorm: 0.22, yNorm: 0.32, collected: false },
       { id: 1, label: 'Cygnus (225°)', xNorm: 0.78, yNorm: 0.35, collected: false },
@@ -677,7 +687,19 @@ function handleMouseDown() {
     }
   }
 
-  if (gameState.screen === 'playing' && !levelState.isComplete && levelState.currentLevel === 7) {
+  if (gameState.screen === 'playing' && !levelState.isComplete && !levelState.mapFailed && levelState.currentLevel === 7) {
+    for (const inv of levelState.invalidMarkers) {
+      const ix = inv.xNorm * gameState.width;
+      const iy = inv.yNorm * gameState.height;
+      if (Math.hypot(gameState.mouse.x - ix, gameState.mouse.y - iy) <= 22) {
+        levelState.mapAttemptsLeft = Math.max(0, levelState.mapAttemptsLeft - 1);
+        playTone(110, 0.22, 0.09, 'sawtooth');
+        if (levelState.mapAttemptsLeft <= 0) {
+          levelState.mapFailed = true;
+        }
+        return;
+      }
+    }
     for (const frag of levelState.fragments) {
       if (!frag.collected) {
         const fx = frag.xNorm * gameState.width;
@@ -1119,6 +1141,13 @@ function updateCurrentLevel(dt) {
         levelState.completionHoldTime = 0;
         levelState.completionAnimProgress = 0;
         playTone(440, 0.25, 0.08, 'triangle');
+      } else if (levelState.currentLevel === 7 && levelState.mapStage < 2) {
+        levelState.mapStage++;
+        levelState.outerTarget = 60;
+        levelState.middleTarget = 180;
+        levelState.innerTarget = 300;
+        levelState.completionHoldTime = 0;
+        playTone(523, 0.28, 0.09, 'triangle');
       } else if (levelState.currentLevel === 5 && levelState.tempStage < 3) {
         levelState.tempStage++;
         levelState.outerTarget = normalizeAngle(levelState.outerTarget + 65);
@@ -2683,6 +2712,39 @@ function renderAstrolabePuzzle(w, h) {
         ctx.restore();
       }
     }
+
+    // Invalid decoy reference markers
+    for (const inv of levelState.invalidMarkers) {
+      const ix = inv.xNorm * w;
+      const iy = inv.yNorm * h + Math.sin(gameState.time * 2.5) * 5;
+      ctx.save();
+      ctx.fillStyle = 'rgba(255, 120, 90, 0.78)';
+      ctx.beginPath();
+      ctx.arc(ix, iy, 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255, 150, 120, 0.9)';
+      ctx.font = `600 11px ${CONFIG.fonts.ui}`;
+      ctx.textAlign = 'center';
+      ctx.fillText(`✕ ${inv.label}`, ix, iy - 15);
+      ctx.restore();
+    }
+
+    // Connected constellation map once all 3 valid fragments are collected
+    if (levelState.fragmentsCollected === 3) {
+      const p1 = getStarCoordinates(cx, cy, outerRadius + 20, levelState.outerTarget);
+      const p2 = getStarCoordinates(cx, cy, middleRadius + 16, levelState.middleTarget);
+      const p3 = getStarCoordinates(cx, cy, innerRadius - 22, levelState.innerTarget);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(130, 230, 170, 0.55)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.lineTo(p3.x, p3.y);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   // Interactive rotating altitude rings
@@ -3854,15 +3916,16 @@ function renderPlayingScreen(w, h) {
     setScreen('title');
   });
 
-  if (levelState.obsFailed) {
+  if (levelState.obsFailed || levelState.mapFailed) {
     ctx.fillStyle = 'rgba(5, 8, 20, 0.78)';
     ctx.fillRect(0, 0, w, h);
     ctx.fillStyle = '#ff6b6b';
     ctx.font = `700 30px ${CONFIG.fonts.display}`;
     ctx.textAlign = 'center';
     ctx.fillText('OUT OF ATTEMPTS', w * 0.5, h * 0.44);
-    drawButton('retryL4', w * 0.5 - 100, h * 0.52, 200, 44, 'RETRY LEVEL 4', () => {
-      startLevel(4);
+    const retryTarget = levelState.currentLevel;
+    drawButton('retryL', w * 0.5 - 100, h * 0.52, 200, 44, `RETRY LEVEL ${retryTarget}`, () => {
+      startLevel(retryTarget);
     });
   } else if (levelState.isComplete) {
     renderLevelCompleteScreen(w, h);
