@@ -173,6 +173,13 @@ const levelState = {
   mapStage: 1,
   mapAttemptsLeft: 4,
   mapFailed: false,
+  // Level 8: The Grand Triumvirate state
+  activeInstrumentIndex: 0,
+  instruments: [
+    { name: 'Astrolabe I', outerAngle: 20, innerAngle: 200, outerCalib: 8, innerCalib: -6, aligned: false },
+    { name: 'Astrolabe II', outerAngle: 140, innerAngle: 310, outerCalib: -12, innerCalib: 10, aligned: false },
+    { name: 'Astrolabe III', outerAngle: 250, innerAngle: 90, outerCalib: 15, innerCalib: -14, aligned: false },
+  ],
 };
 
 // ============================================================================
@@ -554,7 +561,7 @@ function startLevel(levelNum) {
       { name: 'Tenor String', tension: 0.52, vibration: 0, state: 'STABLE' },
       { name: 'Treble String', tension: 0.82, vibration: 0, state: 'EXCESSIVE' },
     ];
-  } else {
+  } else if (levelNum === 7) {
     levelState.levelName = 'The Lost Star Chart';
     levelState.totalObjectives = 3;
     levelState.tolerance = 5.0;
@@ -577,6 +584,21 @@ function startLevel(levelNum) {
       { id: 1, label: 'Cygnus (225°)', xNorm: 0.78, yNorm: 0.35, collected: false },
       { id: 2, label: 'Aquila (345°)', xNorm: 0.5, yNorm: 0.78, collected: false },
     ];
+  } else {
+    levelState.levelName = 'The Grand Triumvirate';
+    levelState.totalObjectives = 3;
+    levelState.tolerance = 5.0;
+    levelState.ringSpeed = 80;
+    levelState.outerTarget = 80;
+    levelState.innerTarget = 260;
+    levelState.activeInstrumentIndex = 0;
+    levelState.instruments = [
+      { name: 'Astrolabe I', outerAngle: 20, innerAngle: 200, outerCalib: 8, innerCalib: -6, aligned: false },
+      { name: 'Astrolabe II', outerAngle: 140, innerAngle: 310, outerCalib: -12, innerCalib: 10, aligned: false },
+      { name: 'Astrolabe III', outerAngle: 250, innerAngle: 90, outerCalib: 15, innerCalib: -14, aligned: false },
+    ];
+    levelState.outerAngle = levelState.instruments[0].outerAngle;
+    levelState.innerAngle = levelState.instruments[0].innerAngle;
   }
 }
 
@@ -811,14 +833,17 @@ function handleKeyDown(event) {
   if (event.code === 'Digit1') {
     levelState.selectedStarIndex = 0;
     levelState.selectedStringIndex = 0;
+    if (levelState.currentLevel === 8) switchInstrument(0);
   }
   if (event.code === 'Digit2') {
     levelState.selectedStarIndex = 1;
     levelState.selectedStringIndex = 1;
+    if (levelState.currentLevel === 8) switchInstrument(1);
   }
   if (event.code === 'Digit3') {
     levelState.selectedStarIndex = 2;
     levelState.selectedStringIndex = 2;
+    if (levelState.currentLevel === 8) switchInstrument(2);
   }
 
   if (event.code === 'Escape') {
@@ -891,6 +916,18 @@ function updateLevel3(dt) {
     if (ch.locked) lockedCount++;
   }
   levelState.completedObjectives = lockedCount;
+}
+
+function switchInstrument(idx) {
+  if (levelState.currentLevel !== 8 || idx < 0 || idx > 2) return;
+  const prev = levelState.instruments[levelState.activeInstrumentIndex];
+  prev.outerAngle = levelState.outerAngle;
+  prev.innerAngle = levelState.innerAngle;
+  levelState.activeInstrumentIndex = idx;
+  const next = levelState.instruments[idx];
+  levelState.outerAngle = next.outerAngle;
+  levelState.innerAngle = next.innerAngle;
+  playTone(330 + idx * 75, 0.14, 0.06, 'sine');
 }
 
 function updateCurrentLevel(dt) {
@@ -1067,6 +1104,23 @@ function updateCurrentLevel(dt) {
       (levelState.outerAligned ? 1 : 0) + (levelState.innerAligned ? 1 : 0);
   }
 
+  if (levelState.currentLevel === 8) {
+    const cur = levelState.instruments[levelState.activeInstrumentIndex];
+    cur.outerAngle = levelState.outerAngle;
+    cur.innerAngle = levelState.innerAngle;
+
+    let alignedInstruments = 0;
+    for (const inst of levelState.instruments) {
+      const oOk = angleDiff(inst.outerAngle + inst.outerCalib, levelState.outerTarget) <= levelState.tolerance;
+      const iOk = angleDiff(inst.innerAngle + inst.innerCalib, levelState.innerTarget) <= levelState.tolerance;
+      inst.aligned = oOk && iOk;
+      if (inst.aligned) alignedInstruments++;
+    }
+    levelState.outerAligned = angleDiff(cur.outerAngle + cur.outerCalib, levelState.outerTarget) <= levelState.tolerance;
+    levelState.innerAligned = angleDiff(cur.innerAngle + cur.innerCalib, levelState.innerTarget) <= levelState.tolerance;
+    levelState.completedObjectives = alignedInstruments;
+  }
+
   const allAligned =
     levelState.currentLevel === 1 || levelState.currentLevel === 5
       ? levelState.outerAligned && levelState.innerAligned
@@ -1079,7 +1133,9 @@ function updateCurrentLevel(dt) {
               levelState.outerAligned &&
               levelState.middleAligned &&
               levelState.innerAligned
-            : levelState.triangulationSuccess;
+            : levelState.currentLevel === 8
+              ? levelState.instruments.every((inst) => inst.aligned)
+              : levelState.triangulationSuccess;
 
   if (allAligned && !levelState.obsFailed) {
     levelState.completionHoldTime += dt;
@@ -1168,6 +1224,8 @@ function updateCurrentLevel(dt) {
           playerState.unlockedLevels = 6;
         } else if (levelState.currentLevel === 6 && playerState.unlockedLevels < 7) {
           playerState.unlockedLevels = 7;
+        } else if (levelState.currentLevel === 7 && playerState.unlockedLevels < 8) {
+          playerState.unlockedLevels = 8;
         }
         playChordChime();
       }
@@ -3227,9 +3285,16 @@ function renderLevelCompleteScreen(w, h) {
     drawButton('menuComplete', w * 0.5 + 15, panelY + panelH - 72, 190, 44, 'MAIN MENU', () => {
       setScreen('title');
     });
+  } else if (levelState.currentLevel === 7) {
+    drawButton('nextLevel8', w * 0.5 - 205, panelY + panelH - 72, 190, 44, 'NEXT: LEVEL 8', () => {
+      startLevel(8);
+    });
+    drawButton('menuComplete', w * 0.5 + 15, panelY + panelH - 72, 190, 44, 'MAIN MENU', () => {
+      setScreen('title');
+    });
   } else {
     drawButton('replay', w * 0.5 - 205, panelY + panelH - 72, 190, 44, 'PLAY AGAIN', () => {
-      startLevel(7);
+      startLevel(8);
     });
     drawButton('menuComplete', w * 0.5 + 15, panelY + panelH - 72, 190, 44, 'MAIN MENU', () => {
       setScreen('title');
@@ -3906,6 +3971,40 @@ function renderPlayingScreen(w, h) {
       ctx.fillText('⚠ DISSONANCE DETECTED — BALANCE STRINGS', w * 0.5, 44);
       ctx.restore();
     }
+  }
+
+  if (levelState.currentLevel === 8 && !levelState.isComplete) {
+    const panelX = w - 285;
+    const panelY = 90;
+    ctx.save();
+    ctx.fillStyle = CONFIG.palette.panelBg;
+    ctx.strokeStyle = CONFIG.palette.panelBorder;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(panelX, panelY, 265, 200, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = CONFIG.palette.brassLight;
+    ctx.font = `600 13px ${CONFIG.fonts.display}`;
+    ctx.fillText('INSTRUMENT OVERVIEW (1-3)', panelX + 16, panelY + 24);
+
+    levelState.instruments.forEach((inst, idx) => {
+      const iy = panelY + 52 + idx * 48;
+      const isAct = levelState.activeInstrumentIndex === idx;
+      ctx.fillStyle = inst.aligned ? '#82e6aa' : isAct ? CONFIG.palette.brassLight : CONFIG.palette.textPrimary;
+      ctx.font = `600 13px ${CONFIG.fonts.ui}`;
+      ctx.fillText(`${idx + 1}. ${inst.name}${isAct ? ' ◀' : ''}`, panelX + 16, iy);
+
+      ctx.fillStyle = inst.aligned ? '#82e6aa' : CONFIG.palette.textSecondary;
+      ctx.font = `12px ${CONFIG.fonts.ui}`;
+      ctx.fillText(
+        `Calib: ${inst.outerCalib >= 0 ? '+' : ''}${inst.outerCalib}° / ${inst.innerCalib >= 0 ? '+' : ''}${inst.innerCalib}° • ${inst.aligned ? 'ALIGNED' : 'ADJUST'}`,
+        panelX + 16,
+        iy + 17
+      );
+    });
+    ctx.restore();
   }
 
   drawButton('mute', w - 250, 20, 110, 38, levelState.isMuted ? 'UNMUTE' : 'MUTE', () => {
