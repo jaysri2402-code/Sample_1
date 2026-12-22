@@ -107,6 +107,12 @@ const levelState = {
   ringSpeed: 65, // degrees per second for keyboard
   showTutorial: true,
   completionHoldTime: 0,
+  // Level 2 triangulation state
+  selectedStarIndex: 0,
+  triangulationPoint: null,
+  triangulationError: 999,
+  triangulationSuccess: false,
+  completionAnimProgress: 0,
 };
 
 // ============================================================================
@@ -191,6 +197,88 @@ function normalizeAngle(deg) {
 function angleDiff(a, b) {
   const diff = Math.abs(normalizeAngle(a) - normalizeAngle(b));
   return diff > 180 ? 360 - diff : diff;
+}
+
+function getStarCoordinates(cx, cy, radius, angleDeg) {
+  const rad = (angleDeg * Math.PI) / 180;
+  return {
+    x: cx + Math.cos(rad) * radius,
+    y: cy + Math.sin(rad) * radius,
+  };
+}
+
+function intersectLines(p1, d1, p2, d2) {
+  const cross = d1.x * d2.y - d1.y * d2.x;
+  if (Math.abs(cross) < 1e-5) return null; // Parallel lines
+  const dx = p2.x - p1.x;
+  const dy = p2.y - p1.y;
+  const t = (dx * d2.y - dy * d2.x) / cross;
+  return {
+    x: p1.x + t * d1.x,
+    y: p1.y + t * d1.y,
+  };
+}
+
+function computeLevel2Triangulation(w, h) {
+  const { cx, cy, outerRadius, middleRadius, innerRadius } = getAstrolabeGeometry(w, h);
+  const starsData = [
+    {
+      name: 'Vega',
+      pos: getStarCoordinates(cx, cy, outerRadius + 24, levelState.outerTarget),
+      angle: levelState.outerAngle,
+      aligned: levelState.outerAligned,
+    },
+    {
+      name: 'Altair',
+      pos: getStarCoordinates(cx, cy, middleRadius + 18, levelState.middleTarget),
+      angle: levelState.middleAngle,
+      aligned: levelState.middleAligned,
+    },
+    {
+      name: 'Deneb',
+      pos: getStarCoordinates(cx, cy, innerRadius - 22, levelState.innerTarget),
+      angle: levelState.innerAngle,
+      aligned: levelState.innerAligned,
+    },
+  ];
+
+  const dirs = starsData.map((s) => {
+    const rad = ((s.angle + 180) * Math.PI) / 180;
+    return { x: Math.cos(rad), y: Math.sin(rad) };
+  });
+
+  const i12 = intersectLines(starsData[0].pos, dirs[0], starsData[1].pos, dirs[1]);
+  const i23 = intersectLines(starsData[1].pos, dirs[1], starsData[2].pos, dirs[2]);
+  const i13 = intersectLines(starsData[0].pos, dirs[0], starsData[2].pos, dirs[2]);
+
+  if (!i12 || !i23 || !i13) {
+    levelState.triangulationPoint = null;
+    levelState.triangulationError = 999;
+    levelState.triangulationSuccess = false;
+    return { starsData, dirs };
+  }
+
+  const centroid = {
+    x: (i12.x + i23.x + i13.x) / 3,
+    y: (i12.y + i23.y + i13.y) / 3,
+  };
+  const spread = Math.max(
+    Math.hypot(i12.x - centroid.x, i12.y - centroid.y),
+    Math.hypot(i23.x - centroid.x, i23.y - centroid.y),
+    Math.hypot(i13.x - centroid.x, i13.y - centroid.y)
+  );
+  const centerDist = Math.hypot(centroid.x - cx, centroid.y - cy);
+  const totalError = spread + centerDist * 0.5;
+
+  levelState.triangulationPoint = centroid;
+  levelState.triangulationError = totalError;
+  levelState.triangulationSuccess =
+    totalError <= 18 &&
+    levelState.outerAligned &&
+    levelState.middleAligned &&
+    levelState.innerAligned;
+
+  return { starsData, dirs };
 }
 
 function getAstrolabeGeometry(w, h) {
@@ -306,6 +394,24 @@ function handleMouseDown() {
     }
   }
 
+  if (gameState.screen === 'playing' && !levelState.isComplete && levelState.currentLevel >= 2) {
+    const { cx, cy, outerRadius, middleRadius, innerRadius } = getAstrolabeGeometry(
+      gameState.width,
+      gameState.height
+    );
+    const starPositions = [
+      getStarCoordinates(cx, cy, outerRadius + 24, levelState.outerTarget),
+      getStarCoordinates(cx, cy, middleRadius + 18, levelState.middleTarget),
+      getStarCoordinates(cx, cy, innerRadius - 22, levelState.innerTarget),
+    ];
+    for (let i = 0; i < starPositions.length; i++) {
+      if (Math.hypot(gameState.mouse.x - starPositions[i].x, gameState.mouse.y - starPositions[i].y) <= 22) {
+        levelState.selectedStarIndex = i;
+        return;
+      }
+    }
+  }
+
   if (gameState.screen === 'playing' && !levelState.isComplete && levelState.hoveredRing) {
     const { cx, cy } = getAstrolabeGeometry(gameState.width, gameState.height);
     levelState.activeDragRing = levelState.hoveredRing;
@@ -332,6 +438,10 @@ function handleMouseUp() {
 
 function handleKeyDown(event) {
   gameState.keys[event.code] = true;
+
+  if (event.code === 'Digit1') levelState.selectedStarIndex = 0;
+  if (event.code === 'Digit2') levelState.selectedStarIndex = 1;
+  if (event.code === 'Digit3') levelState.selectedStarIndex = 2;
 
   if (event.code === 'Escape') {
     if (gameState.screen === 'instructions' || gameState.screen === 'playing') {
@@ -425,9 +535,15 @@ function updateCurrentLevel(dt) {
       (levelState.innerAligned ? 1 : 0);
   }
 
-  if (levelState.outerAligned && levelState.middleAligned && levelState.innerAligned) {
+  const allAligned =
+    levelState.currentLevel === 1
+      ? levelState.outerAligned && levelState.innerAligned
+      : levelState.triangulationSuccess;
+
+  if (allAligned) {
     levelState.completionHoldTime += dt;
-    if (levelState.completionHoldTime >= 0.45) {
+    levelState.completionAnimProgress = Math.min(1, levelState.completionHoldTime / 0.75);
+    if (levelState.completionHoldTime >= 0.75) {
       levelState.isComplete = true;
       playerState.score += levelState.currentLevel * 100;
       if (levelState.currentLevel === 1 && playerState.unlockedLevels < 2) {
@@ -436,6 +552,7 @@ function updateCurrentLevel(dt) {
     }
   } else {
     levelState.completionHoldTime = 0;
+    levelState.completionAnimProgress = 0;
   }
 }
 
@@ -1000,6 +1117,68 @@ function renderAstrolabePuzzle(w, h) {
     levelState.innerAligned,
     levelState.activeDragRing === 'inner' || levelState.hoveredRing === 'inner'
   );
+
+  // Level 2: Bearing guide lines, selectable star halos, and triangulation feedback
+  if (levelState.currentLevel >= 2) {
+    const { starsData, dirs } = computeLevel2Triangulation(w, h);
+    const rayLength = outerRadius * 1.45;
+
+    starsData.forEach((star, idx) => {
+      const isSelected = levelState.selectedStarIndex === idx;
+      ctx.save();
+      ctx.strokeStyle = star.aligned
+        ? 'rgba(130, 230, 170, 0.7)'
+        : isSelected
+          ? 'rgba(230, 194, 101, 0.75)'
+          : 'rgba(255, 140, 105, 0.35)';
+      ctx.lineWidth = isSelected ? 2.2 : 1.4;
+      ctx.setLineDash([6, 5]);
+      ctx.beginPath();
+      ctx.moveTo(star.pos.x, star.pos.y);
+      ctx.lineTo(star.pos.x + dirs[idx].x * rayLength, star.pos.y + dirs[idx].y * rayLength);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Selection halo around active star
+      if (isSelected) {
+        ctx.strokeStyle = CONFIG.palette.brassLight;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(star.pos.x, star.pos.y, 18 + Math.sin(gameState.time * 5) * 2, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    });
+
+    // Triangulation intersection & alignment feedback
+    if (levelState.triangulationPoint) {
+      const tp = levelState.triangulationPoint;
+      const locked = levelState.triangulationSuccess;
+      ctx.save();
+      ctx.fillStyle = locked ? '#82e6aa' : '#ff8c69';
+      ctx.strokeStyle = locked ? 'rgba(130, 230, 170, 0.6)' : 'rgba(255, 140, 105, 0.5)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(tp.x, tp.y, locked ? 7 : 5, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(tp.x, tp.y, locked ? 18 : 13, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Successful completion resonance wave animation
+      if (levelState.completionAnimProgress > 0) {
+        const waveR = 18 + levelState.completionAnimProgress * outerRadius * 1.1;
+        ctx.globalAlpha = 1 - levelState.completionAnimProgress;
+        ctx.strokeStyle = '#82e6aa';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(tp.x, tp.y, waveR, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
 
   // Centerpin
   ctx.save();
