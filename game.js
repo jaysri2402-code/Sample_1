@@ -82,11 +82,27 @@ const playerState = {
 
 const levelState = {
   currentLevel: 1,
-  levelName: 'The Midnight Workshop',
+  levelName: 'The First Alignment',
   isPaused: false,
+  isComplete: false,
   completedObjectives: 0,
-  totalObjectives: 3,
+  totalObjectives: 2,
   ambientMood: 'serene',
+  // Level 1 interactive astrolabe rings (angles in degrees, 0-359)
+  outerAngle: 35,
+  innerAngle: 210,
+  outerTarget: 120,
+  innerTarget: 300,
+  tolerance: 6,
+  outerAligned: false,
+  innerAligned: false,
+  activeDragRing: null,
+  dragStartPointerAngle: 0,
+  dragStartRingAngle: 0,
+  hoveredRing: null,
+  ringSpeed: 65, // degrees per second for keyboard
+  showTutorial: true,
+  completionHoldTime: 0,
 };
 
 // ============================================================================
@@ -164,10 +180,69 @@ function isPointInRect(px, py, rect) {
   );
 }
 
+function normalizeAngle(deg) {
+  return ((deg % 360) + 360) % 360;
+}
+
+function angleDiff(a, b) {
+  const diff = Math.abs(normalizeAngle(a) - normalizeAngle(b));
+  return diff > 180 ? 360 - diff : diff;
+}
+
+function getLevel1AstrolabeGeometry(w, h) {
+  const cx = w * 0.5;
+  const cy = h * 0.5;
+  const outerRadius = Math.min(w, h) * 0.25;
+  const innerRadius = outerRadius * 0.66;
+  return { cx, cy, outerRadius, innerRadius };
+}
+
+function resetLevel1() {
+  levelState.isComplete = false;
+  levelState.completionHoldTime = 0;
+  levelState.outerAngle = 35;
+  levelState.innerAngle = 210;
+  levelState.outerAligned = false;
+  levelState.innerAligned = false;
+  levelState.activeDragRing = null;
+  levelState.showTutorial = true;
+}
+
 function handleMouseMove(event) {
   const rect = canvas.getBoundingClientRect();
   gameState.mouse.x = event.clientX - rect.left;
   gameState.mouse.y = event.clientY - rect.top;
+
+  if (gameState.screen === 'playing' && !levelState.isComplete) {
+    const { cx, cy, outerRadius, innerRadius } = getLevel1AstrolabeGeometry(
+      gameState.width,
+      gameState.height
+    );
+
+    if (levelState.activeDragRing) {
+      const pointerAngle =
+        (Math.atan2(gameState.mouse.y - cy, gameState.mouse.x - cx) * 180) / Math.PI;
+      const delta = pointerAngle - levelState.dragStartPointerAngle;
+      if (levelState.activeDragRing === 'outer') {
+        levelState.outerAngle = normalizeAngle(levelState.dragStartRingAngle + delta);
+      } else {
+        levelState.innerAngle = normalizeAngle(levelState.dragStartRingAngle + delta);
+      }
+      canvas.style.cursor = 'grabbing';
+      return;
+    }
+
+    const dist = Math.hypot(gameState.mouse.x - cx, gameState.mouse.y - cy);
+    if (Math.abs(dist - outerRadius) <= 22) {
+      levelState.hoveredRing = 'outer';
+    } else if (Math.abs(dist - innerRadius) <= 22) {
+      levelState.hoveredRing = 'inner';
+    } else {
+      levelState.hoveredRing = null;
+    }
+  } else {
+    levelState.hoveredRing = null;
+  }
 
   let hovered = null;
   for (const btn of uiButtons) {
@@ -177,7 +252,13 @@ function handleMouseMove(event) {
     }
   }
   gameState.hoveredButton = hovered;
-  canvas.style.cursor = hovered ? 'pointer' : 'default';
+  if (hovered) {
+    canvas.style.cursor = 'pointer';
+  } else if (levelState.hoveredRing) {
+    canvas.style.cursor = 'grab';
+  } else {
+    canvas.style.cursor = 'default';
+  }
 }
 
 function handleMouseDown() {
@@ -185,13 +266,27 @@ function handleMouseDown() {
   for (const btn of uiButtons) {
     if (isPointInRect(gameState.mouse.x, gameState.mouse.y, btn)) {
       btn.onClick();
-      break;
+      return;
     }
+  }
+
+  if (gameState.screen === 'playing' && !levelState.isComplete && levelState.hoveredRing) {
+    const { cx, cy } = getLevel1AstrolabeGeometry(gameState.width, gameState.height);
+    levelState.activeDragRing = levelState.hoveredRing;
+    levelState.dragStartPointerAngle =
+      (Math.atan2(gameState.mouse.y - cy, gameState.mouse.x - cx) * 180) / Math.PI;
+    levelState.dragStartRingAngle =
+      levelState.activeDragRing === 'outer' ? levelState.outerAngle : levelState.innerAngle;
+    canvas.style.cursor = 'grabbing';
   }
 }
 
 function handleMouseUp() {
   gameState.mouse.isDown = false;
+  if (levelState.activeDragRing) {
+    levelState.activeDragRing = null;
+    canvas.style.cursor = levelState.hoveredRing ? 'grab' : 'default';
+  }
 }
 
 function handleKeyDown(event) {
@@ -214,8 +309,7 @@ function setScreen(nextScreen) {
   canvas.style.cursor = 'default';
 
   if (nextScreen === 'playing') {
-    playerState.x = gameState.width * 0.5;
-    playerState.y = gameState.height * 0.78;
+    resetLevel1();
   }
 }
 
@@ -244,36 +338,47 @@ function updateDustMotes(dt) {
   }
 }
 
-function updatePlayer(dt) {
-  if (gameState.screen !== 'playing' || levelState.isPaused) return;
+function updateLevel1(dt) {
+  if (gameState.screen !== 'playing' || levelState.isPaused || levelState.isComplete) return;
 
-  let dx = 0;
-  let dy = 0;
+  // Keyboard controls: A/D for Outer Ring, ArrowLeft/ArrowRight for Inner Ring
+  if (gameState.keys['KeyA']) {
+    levelState.outerAngle = normalizeAngle(levelState.outerAngle - levelState.ringSpeed * dt);
+  }
+  if (gameState.keys['KeyD']) {
+    levelState.outerAngle = normalizeAngle(levelState.outerAngle + levelState.ringSpeed * dt);
+  }
+  if (gameState.keys['ArrowLeft']) {
+    levelState.innerAngle = normalizeAngle(levelState.innerAngle - levelState.ringSpeed * dt);
+  }
+  if (gameState.keys['ArrowRight']) {
+    levelState.innerAngle = normalizeAngle(levelState.innerAngle + levelState.ringSpeed * dt);
+  }
 
-  if (gameState.keys['KeyA'] || gameState.keys['ArrowLeft']) dx -= 1;
-  if (gameState.keys['KeyD'] || gameState.keys['ArrowRight']) dx += 1;
-  if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) dy -= 1;
-  if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) dy += 1;
+  // Alignment detection
+  levelState.outerAligned =
+    angleDiff(levelState.outerAngle, levelState.outerTarget) <= levelState.tolerance;
+  levelState.innerAligned =
+    angleDiff(levelState.innerAngle, levelState.innerTarget) <= levelState.tolerance;
 
-  if (dx !== 0 || dy !== 0) {
-    const length = Math.hypot(dx, dy);
-    dx /= length;
-    dy /= length;
+  levelState.completedObjectives =
+    (levelState.outerAligned ? 1 : 0) + (levelState.innerAligned ? 1 : 0);
 
-    playerState.x += dx * CONFIG.playerSpeed * dt;
-    playerState.y += dy * CONFIG.playerSpeed * dt;
-
-    const minY = gameState.height * 0.58;
-    const maxY = gameState.height - 36;
-    playerState.x = Math.min(Math.max(playerState.x, 36), gameState.width - 36);
-    playerState.y = Math.min(Math.max(playerState.y, minY), maxY);
+  if (levelState.outerAligned && levelState.innerAligned) {
+    levelState.completionHoldTime += dt;
+    if (levelState.completionHoldTime >= 0.45) {
+      levelState.isComplete = true;
+      playerState.score += 100;
+    }
+  } else {
+    levelState.completionHoldTime = 0;
   }
 }
 
 function update(dt) {
   gameState.time += dt;
   updateDustMotes(dt);
-  updatePlayer(dt);
+  updateLevel1(dt);
 }
 
 // ============================================================================
@@ -653,30 +758,204 @@ function renderInstructionsScreen(w, h) {
   });
 }
 
-function renderPlayingScreen(w, h) {
-  // Player avatar (Apprentice)
+function renderTargetStar(cx, cy, radius, targetDeg, isAligned, label) {
+  const rad = (targetDeg * Math.PI) / 180;
+  const sx = cx + Math.cos(rad) * radius;
+  const sy = cy + Math.sin(rad) * radius;
+
   ctx.save();
-  ctx.fillStyle = CONFIG.palette.brassGlow;
+  // Subtle guide line from center to target star
+  ctx.strokeStyle = isAligned ? 'rgba(130, 230, 170, 0.45)' : 'rgba(230, 194, 101, 0.22)';
+  ctx.setLineDash([5, 6]);
+  ctx.lineWidth = 1.5;
   ctx.beginPath();
-  ctx.arc(playerState.x, playerState.y, playerState.radius * 1.8, 0, Math.PI * 2);
+  ctx.moveTo(cx, cy);
+  ctx.lineTo(sx, sy);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Pulsing star indicator
+  const pulse = 1 + 0.16 * Math.sin(gameState.time * 4);
+  const starR = (isAligned ? 10 : 8) * pulse;
+  ctx.fillStyle = isAligned ? '#82e6aa' : CONFIG.palette.candleCore;
+  ctx.shadowColor = isAligned ? '#82e6aa' : CONFIG.palette.brassLight;
+  ctx.shadowBlur = isAligned ? 18 : 12;
+
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const angle = (i * Math.PI) / 4;
+    const r = i % 2 === 0 ? starR : starR * 0.42;
+    const px = sx + Math.cos(angle) * r;
+    const py = sy + Math.sin(angle) * r;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
   ctx.fill();
 
-  ctx.fillStyle = CONFIG.palette.brassLight;
-  ctx.strokeStyle = CONFIG.palette.woodDark;
-  ctx.lineWidth = 2.5;
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = isAligned ? '#82e6aa' : CONFIG.palette.textPrimary;
+  ctx.font = `600 12px ${CONFIG.fonts.ui}`;
+  ctx.textAlign = 'center';
+  ctx.fillText(label, sx, sy - 16);
+  ctx.restore();
+}
+
+function renderInteractiveRing(cx, cy, radius, angleDeg, isAligned, isActive) {
+  const rad = (angleDeg * Math.PI) / 180;
+  ctx.save();
+  ctx.translate(cx, cy);
+
+  // Ring track
+  ctx.strokeStyle = isAligned
+    ? '#82e6aa'
+    : isActive
+      ? CONFIG.palette.brassLight
+      : CONFIG.palette.brassMid;
+  ctx.lineWidth = isActive ? 10 : 8;
+  ctx.shadowColor = isAligned ? 'rgba(130, 230, 170, 0.5)' : CONFIG.palette.brassGlow;
+  ctx.shadowBlur = isAligned || isActive ? 16 : 6;
+
   ctx.beginPath();
-  ctx.arc(playerState.x, playerState.y, playerState.radius, 0, Math.PI * 2);
+  ctx.arc(0, 0, radius, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+
+  // Rotating degree ticks & pointer notch
+  ctx.rotate(rad);
+  ctx.strokeStyle = 'rgba(255, 243, 196, 0.45)';
+  ctx.lineWidth = 1.2;
+  for (let i = 0; i < 24; i++) {
+    const a = (i / 24) * Math.PI * 2;
+    const inner = i % 2 === 0 ? radius - 9 : radius - 5;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a) * inner, Math.sin(a) * inner);
+    ctx.lineTo(Math.cos(a) * (radius + 4), Math.sin(a) * (radius + 4));
+    ctx.stroke();
+  }
+
+  // Brass pointer jewel at 0° of the ring
+  ctx.fillStyle = isAligned ? '#82e6aa' : CONFIG.palette.candleCore;
+  ctx.strokeStyle = CONFIG.palette.woodDark;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(radius, 0, 8, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
+
+  ctx.restore();
+}
+
+function renderLevel1Astrolabe(w, h) {
+  const { cx, cy, outerRadius, innerRadius } = getLevel1AstrolabeGeometry(w, h);
+
+  // Subtle dark backing plate for contrast
+  ctx.save();
+  ctx.fillStyle = 'rgba(8, 12, 26, 0.72)';
+  ctx.beginPath();
+  ctx.arc(cx, cy, outerRadius + 28, 0, Math.PI * 2);
+  ctx.fill();
   ctx.restore();
 
-  // Minimalist HUD
+  // Target star bearing indicators
+  renderTargetStar(
+    cx,
+    cy,
+    outerRadius + 20,
+    levelState.outerTarget,
+    levelState.outerAligned,
+    `OUTER ${levelState.outerTarget}°`
+  );
+  renderTargetStar(
+    cx,
+    cy,
+    innerRadius - 22,
+    levelState.innerTarget,
+    levelState.innerAligned,
+    `INNER ${levelState.innerTarget}°`
+  );
+
+  // Interactive rotating altitude rings
+  renderInteractiveRing(
+    cx,
+    cy,
+    outerRadius,
+    levelState.outerAngle,
+    levelState.outerAligned,
+    levelState.activeDragRing === 'outer' || levelState.hoveredRing === 'outer'
+  );
+  renderInteractiveRing(
+    cx,
+    cy,
+    innerRadius,
+    levelState.innerAngle,
+    levelState.innerAligned,
+    levelState.activeDragRing === 'inner' || levelState.hoveredRing === 'inner'
+  );
+
+  // Centerpin
+  ctx.save();
+  ctx.fillStyle = CONFIG.palette.brassLight;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function renderLevelCompleteScreen(w, h) {
+  ctx.fillStyle = 'rgba(5, 8, 20, 0.72)';
+  ctx.fillRect(0, 0, w, h);
+
+  const panelW = Math.min(480, w * 0.86);
+  const panelH = 280;
+  const panelX = w * 0.5 - panelW / 2;
+  const panelY = h * 0.5 - panelH / 2;
+
+  ctx.save();
+  ctx.fillStyle = CONFIG.palette.panelBg;
+  ctx.strokeStyle = '#82e6aa';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(panelX, panelY, panelW, panelH, 12);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#82e6aa';
+  ctx.font = `700 30px ${CONFIG.fonts.display}`;
+  ctx.fillText('LEVEL 1 COMPLETE', w * 0.5, panelY + 56);
+
+  ctx.fillStyle = CONFIG.palette.textPrimary;
+  ctx.font = `20px ${CONFIG.fonts.body}`;
+  ctx.fillText('Both altitude rings are attuned to the stars.', w * 0.5, panelY + 108);
+  ctx.fillStyle = CONFIG.palette.textSecondary;
+  ctx.font = `16px ${CONFIG.fonts.ui}`;
+  ctx.fillText(
+    `Outer: ${Math.round(levelState.outerAngle)}°  |  Inner: ${Math.round(levelState.innerAngle)}°`,
+    w * 0.5,
+    panelY + 148
+  );
+  ctx.restore();
+
+  drawButton('replay', w * 0.5 - 195, panelY + panelH - 72, 180, 44, 'PLAY AGAIN', () => {
+    resetLevel1();
+  });
+
+  drawButton('menuComplete', w * 0.5 + 15, panelY + panelH - 72, 180, 44, 'MAIN MENU', () => {
+    setScreen('title');
+  });
+}
+
+function renderPlayingScreen(w, h) {
+  renderLevel1Astrolabe(w, h);
+
+  // HUD displaying ring angles & alignment status
   ctx.save();
   ctx.fillStyle = CONFIG.palette.panelBg;
   ctx.strokeStyle = CONFIG.palette.panelBorder;
-  ctx.lineWidth = 1.2;
+  ctx.lineWidth = 1.4;
   ctx.beginPath();
-  ctx.roundRect(20, 20, 270, 74, 8);
+  ctx.roundRect(20, 20, 310, 108, 8);
   ctx.fill();
   ctx.stroke();
 
@@ -684,14 +963,58 @@ function renderPlayingScreen(w, h) {
   ctx.font = `600 14px ${CONFIG.fonts.display}`;
   ctx.fillText(`LEVEL ${levelState.currentLevel}: ${levelState.levelName.toUpperCase()}`, 34, 44);
 
-  ctx.fillStyle = CONFIG.palette.textSecondary;
   ctx.font = `14px ${CONFIG.fonts.ui}`;
-  ctx.fillText(`Tool: ${playerState.activeTool}  |  Resonance: ${playerState.resonance}%`, 34, 70);
+  ctx.fillStyle = levelState.outerAligned ? '#82e6aa' : CONFIG.palette.textPrimary;
+  ctx.fillText(
+    `Outer Ring: ${Math.round(levelState.outerAngle)}° / ${levelState.outerTarget}° ${
+      levelState.outerAligned ? '(Aligned)' : ''
+    }`,
+    34,
+    72
+  );
+
+  ctx.fillStyle = levelState.innerAligned ? '#82e6aa' : CONFIG.palette.textPrimary;
+  ctx.fillText(
+    `Inner Ring: ${Math.round(levelState.innerAngle)}° / ${levelState.innerTarget}° ${
+      levelState.innerAligned ? '(Aligned)' : ''
+    }`,
+    34,
+    98
+  );
   ctx.restore();
+
+  // Beginner-friendly tutorial banner
+  if (levelState.showTutorial && !levelState.isComplete) {
+    ctx.save();
+    const tutW = Math.min(540, w * 0.88);
+    const tutX = w * 0.5 - tutW / 2;
+    const tutY = h - 76;
+    ctx.fillStyle = CONFIG.palette.panelBg;
+    ctx.strokeStyle = CONFIG.palette.panelBorder;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(tutX, tutY, tutW, 52, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = CONFIG.palette.textPrimary;
+    ctx.font = `14px ${CONFIG.fonts.ui}`;
+    ctx.fillText(
+      'Drag rings with Mouse — or press A / D (Outer) and ← / → (Inner) — to match the glowing star bearings.',
+      w * 0.5,
+      tutY + 31
+    );
+    ctx.restore();
+  }
 
   drawButton('menu', w - 130, 20, 110, 38, 'MENU', () => {
     setScreen('title');
   });
+
+  if (levelState.isComplete) {
+    renderLevelCompleteScreen(w, h);
+  }
 }
 
 function render() {
