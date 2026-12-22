@@ -88,13 +88,17 @@ const levelState = {
   completedObjectives: 0,
   totalObjectives: 2,
   ambientMood: 'serene',
-  // Level 1 interactive astrolabe rings (angles in degrees, 0-359)
+  elapsedTime: 0,
+  // Interactive astrolabe rings (angles in degrees, 0-359)
   outerAngle: 35,
+  middleAngle: 140,
   innerAngle: 210,
   outerTarget: 120,
+  middleTarget: 195,
   innerTarget: 300,
   tolerance: 6,
   outerAligned: false,
+  middleAligned: false,
   innerAligned: false,
   activeDragRing: null,
   dragStartPointerAngle: 0,
@@ -189,23 +193,51 @@ function angleDiff(a, b) {
   return diff > 180 ? 360 - diff : diff;
 }
 
-function getLevel1AstrolabeGeometry(w, h) {
+function getAstrolabeGeometry(w, h) {
   const cx = w * 0.5;
   const cy = h * 0.5;
-  const outerRadius = Math.min(w, h) * 0.25;
-  const innerRadius = outerRadius * 0.66;
-  return { cx, cy, outerRadius, innerRadius };
+  const outerRadius = Math.min(w, h) * 0.26;
+  const middleRadius = outerRadius * 0.74;
+  const innerRadius = outerRadius * 0.48;
+  return { cx, cy, outerRadius, middleRadius, innerRadius };
 }
 
-function resetLevel1() {
+function startLevel(levelNum) {
+  levelState.currentLevel = levelNum;
   levelState.isComplete = false;
   levelState.completionHoldTime = 0;
-  levelState.outerAngle = 35;
-  levelState.innerAngle = 210;
-  levelState.outerAligned = false;
-  levelState.innerAligned = false;
+  levelState.elapsedTime = 0;
   levelState.activeDragRing = null;
+  levelState.hoveredRing = null;
   levelState.showTutorial = true;
+
+  if (levelNum === 1) {
+    levelState.levelName = 'The First Alignment';
+    levelState.totalObjectives = 2;
+    levelState.tolerance = 6;
+    levelState.ringSpeed = 65;
+    levelState.outerAngle = 35;
+    levelState.innerAngle = 210;
+    levelState.outerTarget = 120;
+    levelState.innerTarget = 300;
+    levelState.outerAligned = false;
+    levelState.middleAligned = true;
+    levelState.innerAligned = false;
+  } else {
+    levelState.levelName = 'Celestial Triad';
+    levelState.totalObjectives = 3;
+    levelState.tolerance = 3.5;
+    levelState.ringSpeed = 75;
+    levelState.outerAngle = 15;
+    levelState.middleAngle = 110;
+    levelState.innerAngle = 245;
+    levelState.outerTarget = 72;
+    levelState.middleTarget = 195;
+    levelState.innerTarget = 318;
+    levelState.outerAligned = false;
+    levelState.middleAligned = false;
+    levelState.innerAligned = false;
+  }
 }
 
 function handleMouseMove(event) {
@@ -214,7 +246,7 @@ function handleMouseMove(event) {
   gameState.mouse.y = event.clientY - rect.top;
 
   if (gameState.screen === 'playing' && !levelState.isComplete) {
-    const { cx, cy, outerRadius, innerRadius } = getLevel1AstrolabeGeometry(
+    const { cx, cy, outerRadius, middleRadius, innerRadius } = getAstrolabeGeometry(
       gameState.width,
       gameState.height
     );
@@ -225,6 +257,8 @@ function handleMouseMove(event) {
       const delta = pointerAngle - levelState.dragStartPointerAngle;
       if (levelState.activeDragRing === 'outer') {
         levelState.outerAngle = normalizeAngle(levelState.dragStartRingAngle + delta);
+      } else if (levelState.activeDragRing === 'middle') {
+        levelState.middleAngle = normalizeAngle(levelState.dragStartRingAngle + delta);
       } else {
         levelState.innerAngle = normalizeAngle(levelState.dragStartRingAngle + delta);
       }
@@ -233,9 +267,11 @@ function handleMouseMove(event) {
     }
 
     const dist = Math.hypot(gameState.mouse.x - cx, gameState.mouse.y - cy);
-    if (Math.abs(dist - outerRadius) <= 22) {
+    if (Math.abs(dist - outerRadius) <= 20) {
       levelState.hoveredRing = 'outer';
-    } else if (Math.abs(dist - innerRadius) <= 22) {
+    } else if (levelState.currentLevel >= 2 && Math.abs(dist - middleRadius) <= 20) {
+      levelState.hoveredRing = 'middle';
+    } else if (Math.abs(dist - innerRadius) <= 20) {
       levelState.hoveredRing = 'inner';
     } else {
       levelState.hoveredRing = null;
@@ -271,12 +307,17 @@ function handleMouseDown() {
   }
 
   if (gameState.screen === 'playing' && !levelState.isComplete && levelState.hoveredRing) {
-    const { cx, cy } = getLevel1AstrolabeGeometry(gameState.width, gameState.height);
+    const { cx, cy } = getAstrolabeGeometry(gameState.width, gameState.height);
     levelState.activeDragRing = levelState.hoveredRing;
     levelState.dragStartPointerAngle =
       (Math.atan2(gameState.mouse.y - cy, gameState.mouse.x - cx) * 180) / Math.PI;
-    levelState.dragStartRingAngle =
-      levelState.activeDragRing === 'outer' ? levelState.outerAngle : levelState.innerAngle;
+    if (levelState.activeDragRing === 'outer') {
+      levelState.dragStartRingAngle = levelState.outerAngle;
+    } else if (levelState.activeDragRing === 'middle') {
+      levelState.dragStartRingAngle = levelState.middleAngle;
+    } else {
+      levelState.dragStartRingAngle = levelState.innerAngle;
+    }
     canvas.style.cursor = 'grabbing';
   }
 }
@@ -309,7 +350,7 @@ function setScreen(nextScreen) {
   canvas.style.cursor = 'default';
 
   if (nextScreen === 'playing') {
-    resetLevel1();
+    startLevel(levelState.currentLevel);
   }
 }
 
@@ -338,15 +379,25 @@ function updateDustMotes(dt) {
   }
 }
 
-function updateLevel1(dt) {
+function updateCurrentLevel(dt) {
   if (gameState.screen !== 'playing' || levelState.isPaused || levelState.isComplete) return;
 
-  // Keyboard controls: A/D for Outer Ring, ArrowLeft/ArrowRight for Inner Ring
+  levelState.elapsedTime += dt;
+
+  // Keyboard controls: A/D for Outer, W/S for Middle (Level 2+), ArrowLeft/ArrowRight for Inner
   if (gameState.keys['KeyA']) {
     levelState.outerAngle = normalizeAngle(levelState.outerAngle - levelState.ringSpeed * dt);
   }
   if (gameState.keys['KeyD']) {
     levelState.outerAngle = normalizeAngle(levelState.outerAngle + levelState.ringSpeed * dt);
+  }
+  if (levelState.currentLevel >= 2) {
+    if (gameState.keys['KeyW']) {
+      levelState.middleAngle = normalizeAngle(levelState.middleAngle - levelState.ringSpeed * dt);
+    }
+    if (gameState.keys['KeyS']) {
+      levelState.middleAngle = normalizeAngle(levelState.middleAngle + levelState.ringSpeed * dt);
+    }
   }
   if (gameState.keys['ArrowLeft']) {
     levelState.innerAngle = normalizeAngle(levelState.innerAngle - levelState.ringSpeed * dt);
@@ -358,17 +409,30 @@ function updateLevel1(dt) {
   // Alignment detection
   levelState.outerAligned =
     angleDiff(levelState.outerAngle, levelState.outerTarget) <= levelState.tolerance;
+  levelState.middleAligned =
+    levelState.currentLevel < 2 ||
+    angleDiff(levelState.middleAngle, levelState.middleTarget) <= levelState.tolerance;
   levelState.innerAligned =
     angleDiff(levelState.innerAngle, levelState.innerTarget) <= levelState.tolerance;
 
-  levelState.completedObjectives =
-    (levelState.outerAligned ? 1 : 0) + (levelState.innerAligned ? 1 : 0);
+  if (levelState.currentLevel === 1) {
+    levelState.completedObjectives =
+      (levelState.outerAligned ? 1 : 0) + (levelState.innerAligned ? 1 : 0);
+  } else {
+    levelState.completedObjectives =
+      (levelState.outerAligned ? 1 : 0) +
+      (levelState.middleAligned ? 1 : 0) +
+      (levelState.innerAligned ? 1 : 0);
+  }
 
-  if (levelState.outerAligned && levelState.innerAligned) {
+  if (levelState.outerAligned && levelState.middleAligned && levelState.innerAligned) {
     levelState.completionHoldTime += dt;
     if (levelState.completionHoldTime >= 0.45) {
       levelState.isComplete = true;
-      playerState.score += 100;
+      playerState.score += levelState.currentLevel * 100;
+      if (levelState.currentLevel === 1 && playerState.unlockedLevels < 2) {
+        playerState.unlockedLevels = 2;
+      }
     }
   } else {
     levelState.completionHoldTime = 0;
@@ -378,7 +442,7 @@ function updateLevel1(dt) {
 function update(dt) {
   gameState.time += dt;
   updateDustMotes(dt);
-  updateLevel1(dt);
+  updateCurrentLevel(dt);
 }
 
 // ============================================================================
@@ -706,13 +770,24 @@ function renderTitleScreen(w, h) {
   const btnH = 48;
   const btnX = w * 0.5 - btnW / 2;
 
-  drawButton('start', btnX, h * 0.58, btnW, btnH, 'START GAME', () => {
+  drawButton('start', btnX, h * 0.58, btnW, btnH, 'START LEVEL 1', () => {
+    levelState.currentLevel = 1;
     setScreen('playing');
   });
 
-  drawButton('instructions', btnX, h * 0.58 + 64, btnW, btnH, 'INSTRUCTIONS', () => {
-    setScreen('instructions');
-  });
+  if (playerState.unlockedLevels >= 2) {
+    drawButton('startL2', btnX, h * 0.58 + 60, btnW, btnH, 'PLAY LEVEL 2', () => {
+      levelState.currentLevel = 2;
+      setScreen('playing');
+    });
+    drawButton('instructions', btnX, h * 0.58 + 120, btnW, btnH, 'INSTRUCTIONS', () => {
+      setScreen('instructions');
+    });
+  } else {
+    drawButton('instructions', btnX, h * 0.58 + 64, btnW, btnH, 'INSTRUCTIONS', () => {
+      setScreen('instructions');
+    });
+  }
 }
 
 function renderInstructionsScreen(w, h) {
@@ -846,15 +921,28 @@ function renderInteractiveRing(cx, cy, radius, angleDeg, isAligned, isActive) {
   ctx.restore();
 }
 
-function renderLevel1Astrolabe(w, h) {
-  const { cx, cy, outerRadius, innerRadius } = getLevel1AstrolabeGeometry(w, h);
+function renderAstrolabePuzzle(w, h) {
+  const { cx, cy, outerRadius, middleRadius, innerRadius } = getAstrolabeGeometry(w, h);
 
-  // Subtle dark backing plate for contrast
+  // Subtle dark backing plate with rotating celestial reference ring
   ctx.save();
   ctx.fillStyle = 'rgba(8, 12, 26, 0.72)';
   ctx.beginPath();
   ctx.arc(cx, cy, outerRadius + 28, 0, Math.PI * 2);
   ctx.fill();
+
+  // Ambient rotating star-chart reticle
+  ctx.translate(cx, cy);
+  ctx.rotate(gameState.time * 0.08);
+  ctx.strokeStyle = 'rgba(212, 175, 55, 0.14)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(0, 0, outerRadius * 0.3, 0, Math.PI * 2);
+  ctx.moveTo(-outerRadius * 0.35, 0);
+  ctx.lineTo(outerRadius * 0.35, 0);
+  ctx.moveTo(0, -outerRadius * 0.35);
+  ctx.lineTo(0, outerRadius * 0.35);
+  ctx.stroke();
   ctx.restore();
 
   // Target star bearing indicators
@@ -866,6 +954,16 @@ function renderLevel1Astrolabe(w, h) {
     levelState.outerAligned,
     `OUTER ${levelState.outerTarget}°`
   );
+  if (levelState.currentLevel >= 2) {
+    renderTargetStar(
+      cx,
+      cy,
+      middleRadius + 16,
+      levelState.middleTarget,
+      levelState.middleAligned,
+      `MID ${levelState.middleTarget}°`
+    );
+  }
   renderTargetStar(
     cx,
     cy,
@@ -884,6 +982,16 @@ function renderLevel1Astrolabe(w, h) {
     levelState.outerAligned,
     levelState.activeDragRing === 'outer' || levelState.hoveredRing === 'outer'
   );
+  if (levelState.currentLevel >= 2) {
+    renderInteractiveRing(
+      cx,
+      cy,
+      middleRadius,
+      levelState.middleAngle,
+      levelState.middleAligned,
+      levelState.activeDragRing === 'middle' || levelState.hoveredRing === 'middle'
+    );
+  }
   renderInteractiveRing(
     cx,
     cy,
@@ -906,8 +1014,8 @@ function renderLevelCompleteScreen(w, h) {
   ctx.fillStyle = 'rgba(5, 8, 20, 0.72)';
   ctx.fillRect(0, 0, w, h);
 
-  const panelW = Math.min(480, w * 0.86);
-  const panelH = 280;
+  const panelW = Math.min(500, w * 0.88);
+  const panelH = 290;
   const panelX = w * 0.5 - panelW / 2;
   const panelY = h * 0.5 - panelH / 2;
 
@@ -922,40 +1030,53 @@ function renderLevelCompleteScreen(w, h) {
 
   ctx.textAlign = 'center';
   ctx.fillStyle = '#82e6aa';
-  ctx.font = `700 30px ${CONFIG.fonts.display}`;
-  ctx.fillText('LEVEL 1 COMPLETE', w * 0.5, panelY + 56);
+  ctx.font = `700 28px ${CONFIG.fonts.display}`;
+  ctx.fillText(`LEVEL ${levelState.currentLevel} COMPLETE`, w * 0.5, panelY + 54);
 
   ctx.fillStyle = CONFIG.palette.textPrimary;
   ctx.font = `20px ${CONFIG.fonts.body}`;
-  ctx.fillText('Both altitude rings are attuned to the stars.', w * 0.5, panelY + 108);
-  ctx.fillStyle = CONFIG.palette.textSecondary;
-  ctx.font = `16px ${CONFIG.fonts.ui}`;
   ctx.fillText(
-    `Outer: ${Math.round(levelState.outerAngle)}°  |  Inner: ${Math.round(levelState.innerAngle)}°`,
+    `All ${levelState.totalObjectives} altitude rings attuned in ${levelState.elapsedTime.toFixed(1)}s.`,
     w * 0.5,
-    panelY + 148
+    panelY + 106
   );
+  ctx.fillStyle = CONFIG.palette.textSecondary;
+  ctx.font = `15px ${CONFIG.fonts.ui}`;
+  const anglesText =
+    levelState.currentLevel === 1
+      ? `Outer: ${Math.round(levelState.outerAngle)}°  |  Inner: ${Math.round(levelState.innerAngle)}°`
+      : `Outer: ${Math.round(levelState.outerAngle)}°  |  Mid: ${Math.round(levelState.middleAngle)}°  |  Inner: ${Math.round(levelState.innerAngle)}°`;
+  ctx.fillText(anglesText, w * 0.5, panelY + 146);
   ctx.restore();
 
-  drawButton('replay', w * 0.5 - 195, panelY + panelH - 72, 180, 44, 'PLAY AGAIN', () => {
-    resetLevel1();
-  });
-
-  drawButton('menuComplete', w * 0.5 + 15, panelY + panelH - 72, 180, 44, 'MAIN MENU', () => {
-    setScreen('title');
-  });
+  if (levelState.currentLevel === 1) {
+    drawButton('nextLevel', w * 0.5 - 205, panelY + panelH - 72, 190, 44, 'NEXT: LEVEL 2', () => {
+      startLevel(2);
+    });
+    drawButton('menuComplete', w * 0.5 + 15, panelY + panelH - 72, 190, 44, 'MAIN MENU', () => {
+      setScreen('title');
+    });
+  } else {
+    drawButton('replay', w * 0.5 - 205, panelY + panelH - 72, 190, 44, 'PLAY AGAIN', () => {
+      startLevel(2);
+    });
+    drawButton('menuComplete', w * 0.5 + 15, panelY + panelH - 72, 190, 44, 'MAIN MENU', () => {
+      setScreen('title');
+    });
+  }
 }
 
 function renderPlayingScreen(w, h) {
-  renderLevel1Astrolabe(w, h);
+  renderAstrolabePuzzle(w, h);
 
-  // HUD displaying ring angles & alignment status
+  // HUD displaying ring angles, timer & alignment progress
+  const hudH = levelState.currentLevel === 1 ? 136 : 162;
   ctx.save();
   ctx.fillStyle = CONFIG.palette.panelBg;
   ctx.strokeStyle = CONFIG.palette.panelBorder;
   ctx.lineWidth = 1.4;
   ctx.beginPath();
-  ctx.roundRect(20, 20, 310, 108, 8);
+  ctx.roundRect(20, 20, 325, hudH, 8);
   ctx.fill();
   ctx.stroke();
 
@@ -963,30 +1084,62 @@ function renderPlayingScreen(w, h) {
   ctx.font = `600 14px ${CONFIG.fonts.display}`;
   ctx.fillText(`LEVEL ${levelState.currentLevel}: ${levelState.levelName.toUpperCase()}`, 34, 44);
 
+  ctx.fillStyle = CONFIG.palette.textSecondary;
+  ctx.font = `13px ${CONFIG.fonts.ui}`;
+  ctx.fillText(
+    `Time: ${levelState.elapsedTime.toFixed(1)}s   |   Aligned: ${levelState.completedObjectives}/${levelState.totalObjectives}`,
+    34,
+    66
+  );
+
+  // Alignment progress bar
+  const barX = 34;
+  const barY = 76;
+  const barW = 295;
+  const barH = 6;
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
+  ctx.fillRect(barX, barY, barW, barH);
+  ctx.fillStyle = '#82e6aa';
+  ctx.fillRect(barX, barY, barW * (levelState.completedObjectives / levelState.totalObjectives), barH);
+
   ctx.font = `14px ${CONFIG.fonts.ui}`;
+  let rowY = 104;
   ctx.fillStyle = levelState.outerAligned ? '#82e6aa' : CONFIG.palette.textPrimary;
   ctx.fillText(
     `Outer Ring: ${Math.round(levelState.outerAngle)}° / ${levelState.outerTarget}° ${
       levelState.outerAligned ? '(Aligned)' : ''
     }`,
     34,
-    72
+    rowY
   );
 
+  if (levelState.currentLevel >= 2) {
+    rowY += 24;
+    ctx.fillStyle = levelState.middleAligned ? '#82e6aa' : CONFIG.palette.textPrimary;
+    ctx.fillText(
+      `Middle Ring: ${Math.round(levelState.middleAngle)}° / ${levelState.middleTarget}° ${
+        levelState.middleAligned ? '(Aligned)' : ''
+      }`,
+      34,
+      rowY
+    );
+  }
+
+  rowY += 24;
   ctx.fillStyle = levelState.innerAligned ? '#82e6aa' : CONFIG.palette.textPrimary;
   ctx.fillText(
     `Inner Ring: ${Math.round(levelState.innerAngle)}° / ${levelState.innerTarget}° ${
       levelState.innerAligned ? '(Aligned)' : ''
     }`,
     34,
-    98
+    rowY
   );
   ctx.restore();
 
-  // Beginner-friendly tutorial banner
+  // Tutorial banner
   if (levelState.showTutorial && !levelState.isComplete) {
     ctx.save();
-    const tutW = Math.min(540, w * 0.88);
+    const tutW = Math.min(620, w * 0.9);
     const tutX = w * 0.5 - tutW / 2;
     const tutY = h - 76;
     ctx.fillStyle = CONFIG.palette.panelBg;
@@ -1000,11 +1153,11 @@ function renderPlayingScreen(w, h) {
     ctx.textAlign = 'center';
     ctx.fillStyle = CONFIG.palette.textPrimary;
     ctx.font = `14px ${CONFIG.fonts.ui}`;
-    ctx.fillText(
-      'Drag rings with Mouse — or press A / D (Outer) and ← / → (Inner) — to match the glowing star bearings.',
-      w * 0.5,
-      tutY + 31
-    );
+    const tutText =
+      levelState.currentLevel === 1
+        ? 'Drag rings with Mouse — or press A / D (Outer) and ← / → (Inner) — to match the glowing star bearings.'
+        : 'Drag any of the 3 rings — or use A/D (Outer), W/S (Middle), ←/→ (Inner) — Precision: ±3.5°.';
+    ctx.fillText(tutText, w * 0.5, tutY + 31);
     ctx.restore();
   }
 
