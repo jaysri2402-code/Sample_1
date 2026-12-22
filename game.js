@@ -159,6 +159,13 @@ const levelState = {
   ],
   selectedStringIndex: 0,
   allStringsStable: false,
+  // Level 7: The Lost Star Chart state
+  fragments: [
+    { id: 0, label: 'Lyra (105°)', xNorm: 0.22, yNorm: 0.32, collected: false },
+    { id: 1, label: 'Cygnus (225°)', xNorm: 0.78, yNorm: 0.35, collected: false },
+    { id: 2, label: 'Aquila (345°)', xNorm: 0.5, yNorm: 0.78, collected: false },
+  ],
+  fragmentsCollected: 0,
 };
 
 // ============================================================================
@@ -521,7 +528,7 @@ function startLevel(levelNum) {
     levelState.compCooldown = 0;
     levelState.stabilityProgress = 0;
     levelState.tempStage = 1;
-  } else {
+  } else if (levelNum === 6) {
     levelState.levelName = 'The Tensioned Strings';
     levelState.totalObjectives = 2;
     levelState.tolerance = 5.0;
@@ -539,6 +546,26 @@ function startLevel(levelNum) {
       { name: 'Bass String', tension: 0.25, vibration: 0, state: 'LOOSE' },
       { name: 'Tenor String', tension: 0.52, vibration: 0, state: 'STABLE' },
       { name: 'Treble String', tension: 0.82, vibration: 0, state: 'EXCESSIVE' },
+    ];
+  } else {
+    levelState.levelName = 'The Lost Star Chart';
+    levelState.totalObjectives = 3;
+    levelState.tolerance = 5.0;
+    levelState.ringSpeed = 75;
+    levelState.outerAngle = 20;
+    levelState.middleAngle = 120;
+    levelState.innerAngle = 260;
+    levelState.outerTarget = 105;
+    levelState.middleTarget = 225;
+    levelState.innerTarget = 345;
+    levelState.outerAligned = false;
+    levelState.middleAligned = false;
+    levelState.innerAligned = false;
+    levelState.fragmentsCollected = 0;
+    levelState.fragments = [
+      { id: 0, label: 'Lyra (105°)', xNorm: 0.22, yNorm: 0.32, collected: false },
+      { id: 1, label: 'Cygnus (225°)', xNorm: 0.78, yNorm: 0.35, collected: false },
+      { id: 2, label: 'Aquila (345°)', xNorm: 0.5, yNorm: 0.78, collected: false },
     ];
   }
 }
@@ -646,6 +673,21 @@ function handleMouseDown() {
         ch.freq = ch.min + t * (ch.max - ch.min);
         playTone(ch.freq, 0.16, 0.08, 'sine');
         return;
+      }
+    }
+  }
+
+  if (gameState.screen === 'playing' && !levelState.isComplete && levelState.currentLevel === 7) {
+    for (const frag of levelState.fragments) {
+      if (!frag.collected) {
+        const fx = frag.xNorm * gameState.width;
+        const fy = frag.yNorm * gameState.height;
+        if (Math.hypot(gameState.mouse.x - fx, gameState.mouse.y - fy) <= 24) {
+          frag.collected = true;
+          levelState.fragmentsCollected++;
+          playTone(523 + frag.id * 110, 0.22, 0.09, 'triangle');
+          return;
+        }
       }
     }
   }
@@ -1010,7 +1052,12 @@ function updateCurrentLevel(dt) {
         ? levelState.outerAligned && levelState.innerAligned && levelState.allStringsStable
         : levelState.currentLevel === 4
           ? levelState.outerAligned && levelState.innerAligned && levelState.obsInSafeZone
-          : levelState.triangulationSuccess;
+          : levelState.currentLevel === 7
+            ? levelState.fragmentsCollected === 3 &&
+              levelState.outerAligned &&
+              levelState.middleAligned &&
+              levelState.innerAligned
+            : levelState.triangulationSuccess;
 
   if (allAligned && !levelState.obsFailed) {
     levelState.completionHoldTime += dt;
@@ -1090,6 +1137,8 @@ function updateCurrentLevel(dt) {
           playerState.unlockedLevels = 5;
         } else if (levelState.currentLevel === 5 && playerState.unlockedLevels < 6) {
           playerState.unlockedLevels = 6;
+        } else if (levelState.currentLevel === 6 && playerState.unlockedLevels < 7) {
+          playerState.unlockedLevels = 7;
         }
         playChordChime();
       }
@@ -2577,16 +2626,22 @@ function renderAstrolabePuzzle(w, h) {
     });
   }
 
-  // Target star bearing indicators
-  renderTargetStar(
-    cx,
-    cy,
-    outerRadius + 20,
-    levelState.outerTarget,
-    levelState.outerAligned,
-    `OUTER ${levelState.outerTarget}°`
-  );
-  if (levelState.currentLevel >= 2) {
+  // Target star bearing indicators (Level 7 hides missing stars until fragments are collected)
+  const l7OuterReady = levelState.currentLevel !== 7 || levelState.fragments[0].collected;
+  const l7MidReady = levelState.currentLevel !== 7 || levelState.fragments[1].collected;
+  const l7InnerReady = levelState.currentLevel !== 7 || levelState.fragments[2].collected;
+
+  if (l7OuterReady) {
+    renderTargetStar(
+      cx,
+      cy,
+      outerRadius + 20,
+      levelState.outerTarget,
+      levelState.outerAligned,
+      `OUTER ${levelState.outerTarget}°`
+    );
+  }
+  if (levelState.currentLevel >= 2 && l7MidReady) {
     renderTargetStar(
       cx,
       cy,
@@ -2596,14 +2651,39 @@ function renderAstrolabePuzzle(w, h) {
       `MID ${levelState.middleTarget}°`
     );
   }
-  renderTargetStar(
-    cx,
-    cy,
-    innerRadius - 22,
-    levelState.innerTarget,
-    levelState.innerAligned,
-    `INNER ${levelState.innerTarget}°`
-  );
+  if (l7InnerReady) {
+    renderTargetStar(
+      cx,
+      cy,
+      innerRadius - 22,
+      levelState.innerTarget,
+      levelState.innerAligned,
+      `INNER ${levelState.innerTarget}°`
+    );
+  }
+
+  // Level 7: Collectible coordinate fragments floating in the workshop
+  if (levelState.currentLevel === 7) {
+    for (const frag of levelState.fragments) {
+      if (!frag.collected) {
+        const fx = frag.xNorm * w;
+        const fy = frag.yNorm * h + Math.sin(gameState.time * 3 + frag.id) * 6;
+        ctx.save();
+        ctx.fillStyle = CONFIG.palette.brassLight;
+        ctx.shadowColor = CONFIG.palette.brassGlow;
+        ctx.shadowBlur = 14;
+        ctx.beginPath();
+        ctx.arc(fx, fy, 11, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = CONFIG.palette.textPrimary;
+        ctx.font = `600 12px ${CONFIG.fonts.ui}`;
+        ctx.textAlign = 'center';
+        ctx.fillText(`? ${frag.label}`, fx, fy - 18);
+        ctx.restore();
+      }
+    }
+  }
 
   // Interactive rotating altitude rings
   renderInteractiveRing(
@@ -3078,9 +3158,16 @@ function renderLevelCompleteScreen(w, h) {
     drawButton('menuComplete', w * 0.5 + 15, panelY + panelH - 72, 190, 44, 'MAIN MENU', () => {
       setScreen('title');
     });
+  } else if (levelState.currentLevel === 6) {
+    drawButton('nextLevel7', w * 0.5 - 205, panelY + panelH - 72, 190, 44, 'NEXT: LEVEL 7', () => {
+      startLevel(7);
+    });
+    drawButton('menuComplete', w * 0.5 + 15, panelY + panelH - 72, 190, 44, 'MAIN MENU', () => {
+      setScreen('title');
+    });
   } else {
     drawButton('replay', w * 0.5 - 205, panelY + panelH - 72, 190, 44, 'PLAY AGAIN', () => {
-      startLevel(6);
+      startLevel(7);
     });
     drawButton('menuComplete', w * 0.5 + 15, panelY + panelH - 72, 190, 44, 'MAIN MENU', () => {
       setScreen('title');
