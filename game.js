@@ -133,6 +133,11 @@ const levelState = {
   obsVy: 0,
   obsStarDrift: 0,
   obsCollisionFlash: 0,
+  obsStage: 1,
+  obsAttemptsLeft: 5,
+  obsFailed: false,
+  obsSafeZone: { x: 0, y: 0, r: 95 },
+  obsInSafeZone: false,
 };
 
 // ============================================================================
@@ -465,6 +470,11 @@ function startLevel(levelNum) {
     levelState.obsVy = 0;
     levelState.obsStarDrift = 0;
     levelState.obsCollisionFlash = 0;
+    levelState.obsStage = 1;
+    levelState.obsAttemptsLeft = 5;
+    levelState.obsFailed = false;
+    levelState.obsSafeZone = { x: gameState.width * 0.5, y: gameState.height * 0.48, r: 105 };
+    levelState.obsInSafeZone = false;
   }
 }
 
@@ -734,16 +744,33 @@ function updateCurrentLevel(dt) {
     levelState.outerTarget = normalizeAngle(90 + levelState.obsStarDrift);
     levelState.innerTarget = normalizeAngle(270 - levelState.obsStarDrift);
 
-    // Collision detection against two drifting observatory hazard beams
+    // Safe alignment zone check
+    const sz = levelState.obsSafeZone;
+    sz.x = gameState.width * 0.5 + (levelState.obsStage === 1 ? -90 : levelState.obsStage === 2 ? 90 : 0);
+    sz.y = gameState.height * 0.48;
+    levelState.obsInSafeZone = Math.hypot(levelState.obsX - sz.x, levelState.obsY - sz.y) <= sz.r;
+
+    // Collision detection against moving workshop obstacles
     if (levelState.obsCollisionFlash > 0) {
       levelState.obsCollisionFlash = Math.max(0, levelState.obsCollisionFlash - dt);
     }
     const { outerRadius } = getAstrolabeGeometry(gameState.width, gameState.height);
     const beamY = gameState.height * 0.28 + Math.sin(levelState.elapsedTime * 1.6) * 50;
     const beamX = gameState.width * 0.5 + Math.cos(levelState.elapsedTime * 0.9) * (gameState.width * 0.26);
-    if (Math.hypot(levelState.obsX - beamX, levelState.obsY - beamY) < outerRadius + 24) {
-      levelState.obsCollisionFlash = 0.35;
+    const obs2X = gameState.width * 0.5 - Math.cos(levelState.elapsedTime * 1.1) * (gameState.width * 0.22);
+    const obs2Y = gameState.height * 0.68 + Math.sin(levelState.elapsedTime * 1.3) * 35;
+
+    const hit1 = Math.hypot(levelState.obsX - beamX, levelState.obsY - beamY) < outerRadius + 18;
+    const hit2 = Math.hypot(levelState.obsX - obs2X, levelState.obsY - obs2Y) < outerRadius + 18;
+
+    if ((hit1 || hit2) && levelState.obsCollisionFlash <= 0) {
+      levelState.obsCollisionFlash = 0.6;
       levelState.completionHoldTime = 0;
+      levelState.obsAttemptsLeft = Math.max(0, levelState.obsAttemptsLeft - 1);
+      playTone(110, 0.22, 0.09, 'sawtooth');
+      if (levelState.obsAttemptsLeft <= 0) {
+        levelState.obsFailed = true;
+      }
     }
   }
 
@@ -789,22 +816,31 @@ function updateCurrentLevel(dt) {
   }
 
   const allAligned =
-    levelState.currentLevel === 1 || levelState.currentLevel === 4
+    levelState.currentLevel === 1
       ? levelState.outerAligned && levelState.innerAligned
-      : levelState.triangulationSuccess;
+      : levelState.currentLevel === 4
+        ? levelState.outerAligned && levelState.innerAligned && levelState.obsInSafeZone
+        : levelState.triangulationSuccess;
 
-  if (allAligned) {
+  if (allAligned && !levelState.obsFailed) {
     levelState.completionHoldTime += dt;
-    levelState.completionAnimProgress = Math.min(1, levelState.completionHoldTime / 0.75);
-    if (levelState.completionHoldTime >= 0.75) {
-      levelState.isComplete = true;
-      playerState.score += levelState.currentLevel * 100;
-      if (levelState.currentLevel === 1 && playerState.unlockedLevels < 2) {
-        playerState.unlockedLevels = 2;
-      } else if (levelState.currentLevel === 2 && playerState.unlockedLevels < 3) {
-        playerState.unlockedLevels = 3;
+    levelState.completionAnimProgress = Math.min(1, levelState.completionHoldTime / 0.65);
+    if (levelState.completionHoldTime >= 0.65) {
+      if (levelState.currentLevel === 4 && levelState.obsStage < 3) {
+        levelState.obsStage++;
+        levelState.completionHoldTime = 0;
+        levelState.completionAnimProgress = 0;
+        playTone(440, 0.25, 0.08, 'triangle');
+      } else {
+        levelState.isComplete = true;
+        playerState.score += levelState.currentLevel * 100;
+        if (levelState.currentLevel === 1 && playerState.unlockedLevels < 2) {
+          playerState.unlockedLevels = 2;
+        } else if (levelState.currentLevel === 2 && playerState.unlockedLevels < 3) {
+          playerState.unlockedLevels = 3;
+        }
+        playChordChime();
       }
-      playChordChime();
     }
   } else {
     levelState.completionHoldTime = 0;
@@ -1341,13 +1377,45 @@ function renderAstrolabePuzzle(w, h) {
       ctx.stroke();
     }
 
-    // Drifting collision hazard orb
+    // Safe alignment zone
+    const sz = levelState.obsSafeZone;
+    ctx.strokeStyle = levelState.obsInSafeZone ? '#82e6aa' : 'rgba(130, 230, 170, 0.35)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 6]);
+    ctx.beginPath();
+    ctx.arc(sz.x, sz.y, sz.r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = levelState.obsInSafeZone ? '#82e6aa' : 'rgba(130, 230, 170, 0.65)';
+    ctx.font = `600 12px ${CONFIG.fonts.ui}`;
+    ctx.textAlign = 'center';
+    ctx.fillText(
+      `SAFE ZONE (STAGE ${levelState.obsStage}/3) • ATTEMPTS: ${levelState.obsAttemptsLeft}`,
+      sz.x,
+      sz.y - sz.r - 10
+    );
+
+    // Drifting collision hazard orbs (2 moving workshop obstacles)
     const beamY = h * 0.28 + Math.sin(levelState.elapsedTime * 1.6) * 50;
     const beamX = w * 0.5 + Math.cos(levelState.elapsedTime * 0.9) * (w * 0.26);
-    ctx.fillStyle = levelState.obsCollisionFlash > 0 ? '#ff6b6b' : 'rgba(255, 120, 90, 0.8)';
-    ctx.beginPath();
-    ctx.arc(beamX, beamY, 16, 0, Math.PI * 2);
-    ctx.fill();
+    const obs2X = w * 0.5 - Math.cos(levelState.elapsedTime * 1.1) * (w * 0.22);
+    const obs2Y = h * 0.68 + Math.sin(levelState.elapsedTime * 1.3) * 35;
+
+    [
+      { x: beamX, y: beamY },
+      { x: obs2X, y: obs2Y },
+    ].forEach((obs) => {
+      ctx.fillStyle = levelState.obsCollisionFlash > 0 ? '#ff6b6b' : 'rgba(255, 120, 90, 0.85)';
+      ctx.beginPath();
+      ctx.arc(obs.x, obs.y, 16, 0, Math.PI * 2);
+      ctx.fill();
+    });
+
+    if (levelState.obsCollisionFlash > 0) {
+      ctx.fillStyle = '#ff6b6b';
+      ctx.font = `700 16px ${CONFIG.fonts.display}`;
+      ctx.fillText('COLLISION! -1 ATTEMPT', cx, cy - outerRadius - 46);
+    }
     ctx.restore();
   }
 
@@ -1813,7 +1881,17 @@ function renderPlayingScreen(w, h) {
     setScreen('title');
   });
 
-  if (levelState.isComplete) {
+  if (levelState.obsFailed) {
+    ctx.fillStyle = 'rgba(5, 8, 20, 0.78)';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#ff6b6b';
+    ctx.font = `700 30px ${CONFIG.fonts.display}`;
+    ctx.textAlign = 'center';
+    ctx.fillText('OUT OF ATTEMPTS', w * 0.5, h * 0.44);
+    drawButton('retryL4', w * 0.5 - 100, h * 0.52, 200, 44, 'RETRY LEVEL 4', () => {
+      startLevel(4);
+    });
+  } else if (levelState.isComplete) {
     renderLevelCompleteScreen(w, h);
   }
 }
