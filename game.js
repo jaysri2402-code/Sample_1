@@ -175,6 +175,9 @@ const levelState = {
   mapFailed: false,
   // Level 8: The Grand Triumvirate state
   activeInstrumentIndex: 0,
+  syncIndex: 0,
+  timeLimitL8: 90,
+  timeOutL8: false,
   instruments: [
     { name: 'Astrolabe I', outerAngle: 20, innerAngle: 200, outerCalib: 8, innerCalib: -6, aligned: false },
     { name: 'Astrolabe II', outerAngle: 140, innerAngle: 310, outerCalib: -12, innerCalib: 10, aligned: false },
@@ -592,6 +595,9 @@ function startLevel(levelNum) {
     levelState.outerTarget = 80;
     levelState.innerTarget = 260;
     levelState.activeInstrumentIndex = 0;
+    levelState.syncIndex = 0;
+    levelState.timeLimitL8 = 90;
+    levelState.timeOutL8 = false;
     levelState.instruments = [
       { name: 'Astrolabe I', outerAngle: 20, innerAngle: 200, outerCalib: 8, innerCalib: -6, aligned: false },
       { name: 'Astrolabe II', outerAngle: 140, innerAngle: 310, outerCalib: -12, innerCalib: 10, aligned: false },
@@ -817,6 +823,15 @@ function handleKeyDown(event) {
   if (event.code === 'Space' || event.code === 'Enter') {
     if (gameState.screen === 'playing' && levelState.currentLevel === 3 && !levelState.isComplete) {
       attemptLevel3Lock();
+    } else if (gameState.screen === 'playing' && levelState.currentLevel === 8 && !levelState.isComplete && !levelState.timeOutL8) {
+      const cur = levelState.instruments[levelState.activeInstrumentIndex];
+      if (levelState.activeInstrumentIndex === levelState.syncIndex && cur.aligned) {
+        levelState.syncIndex++;
+        playTone(440 + levelState.syncIndex * 80, 0.24, 0.08, 'triangle');
+      } else {
+        levelState.elapsedTime += 4.0;
+        playTone(110, 0.2, 0.08, 'sawtooth');
+      }
     }
   }
   if (event.code === 'KeyC' && gameState.screen === 'playing' && levelState.currentLevel === 5) {
@@ -1105,12 +1120,22 @@ function updateCurrentLevel(dt) {
   }
 
   if (levelState.currentLevel === 8) {
+    if (levelState.elapsedTime >= levelState.timeLimitL8 && !levelState.isComplete) {
+      levelState.timeOutL8 = true;
+      return;
+    }
+
     const cur = levelState.instruments[levelState.activeInstrumentIndex];
     cur.outerAngle = levelState.outerAngle;
     cur.innerAngle = levelState.innerAngle;
 
     let alignedInstruments = 0;
-    for (const inst of levelState.instruments) {
+    for (let i = 0; i < levelState.instruments.length; i++) {
+      const inst = levelState.instruments[i];
+      // Interconnected calibration drift for unlocked instruments
+      if (i >= levelState.syncIndex) {
+        inst.outerCalib += Math.sin(gameState.time * 1.5 + i) * 0.25 * dt;
+      }
       const oOk = angleDiff(inst.outerAngle + inst.outerCalib, levelState.outerTarget) <= levelState.tolerance;
       const iOk = angleDiff(inst.innerAngle + inst.innerCalib, levelState.innerTarget) <= levelState.tolerance;
       inst.aligned = oOk && iOk;
@@ -1118,7 +1143,7 @@ function updateCurrentLevel(dt) {
     }
     levelState.outerAligned = angleDiff(cur.outerAngle + cur.outerCalib, levelState.outerTarget) <= levelState.tolerance;
     levelState.innerAligned = angleDiff(cur.innerAngle + cur.innerCalib, levelState.innerTarget) <= levelState.tolerance;
-    levelState.completedObjectives = alignedInstruments;
+    levelState.completedObjectives = levelState.syncIndex;
   }
 
   const allAligned =
@@ -1134,7 +1159,7 @@ function updateCurrentLevel(dt) {
               levelState.middleAligned &&
               levelState.innerAligned
             : levelState.currentLevel === 8
-              ? levelState.instruments.every((inst) => inst.aligned)
+              ? levelState.syncIndex >= 3 && levelState.instruments.every((inst) => inst.aligned)
               : levelState.triangulationSuccess;
 
   if (allAligned && !levelState.obsFailed) {
@@ -3987,7 +4012,8 @@ function renderPlayingScreen(w, h) {
 
     ctx.fillStyle = CONFIG.palette.brassLight;
     ctx.font = `600 13px ${CONFIG.fonts.display}`;
-    ctx.fillText('INSTRUMENT OVERVIEW (1-3)', panelX + 16, panelY + 24);
+    const timeLeft = Math.max(0, levelState.timeLimitL8 - levelState.elapsedTime);
+    ctx.fillText(`OVERVIEW • SYNC ${levelState.syncIndex}/3 • ${timeLeft.toFixed(1)}s`, panelX + 16, panelY + 24);
 
     levelState.instruments.forEach((inst, idx) => {
       const iy = panelY + 52 + idx * 48;
@@ -4015,13 +4041,13 @@ function renderPlayingScreen(w, h) {
     setScreen('title');
   });
 
-  if (levelState.obsFailed || levelState.mapFailed) {
+  if (levelState.obsFailed || levelState.mapFailed || levelState.timeOutL8) {
     ctx.fillStyle = 'rgba(5, 8, 20, 0.78)';
     ctx.fillRect(0, 0, w, h);
     ctx.fillStyle = '#ff6b6b';
     ctx.font = `700 30px ${CONFIG.fonts.display}`;
     ctx.textAlign = 'center';
-    ctx.fillText('OUT OF ATTEMPTS', w * 0.5, h * 0.44);
+    ctx.fillText(levelState.timeOutL8 ? 'TIME EXPIRED' : 'OUT OF ATTEMPTS', w * 0.5, h * 0.44);
     const retryTarget = levelState.currentLevel;
     drawButton('retryL', w * 0.5 - 100, h * 0.52, 200, 44, `RETRY LEVEL ${retryTarget}`, () => {
       startLevel(retryTarget);
