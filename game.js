@@ -192,6 +192,8 @@ const levelState = {
   l9Freq: 280,
   l9TargetFreq: 330,
   l9Tension: 0.52,
+  dawnLimit: 120,
+  dawnExpired: false,
   instruments: [
     { name: 'Astrolabe I', outerAngle: 20, innerAngle: 200, outerCalib: 8, innerCalib: -6, aligned: false },
     { name: 'Astrolabe II', outerAngle: 140, innerAngle: 310, outerCalib: -12, innerCalib: 10, aligned: false },
@@ -629,10 +631,13 @@ function startLevel(levelNum) {
     levelState.outerTarget = 110;
     levelState.innerTarget = 290;
     levelState.l9Stage = 1;
+    levelState.tolerance = 3.5;
     levelState.l9StarsIdentified = 0;
     levelState.l9Freq = 280;
     levelState.l9TargetFreq = 330;
     levelState.l9Tension = 0.52;
+    levelState.dawnLimit = 120;
+    levelState.dawnExpired = false;
     levelState.temperature = 22;
     levelState.l9Stars = [
       { name: 'Polaris', xNorm: 0.25, yNorm: 0.22, isKey: true, identified: false },
@@ -1199,6 +1204,26 @@ function updateCurrentLevel(dt) {
   }
 
   if (levelState.currentLevel === 9) {
+    if (levelState.elapsedTime >= levelState.dawnLimit && !levelState.isComplete) {
+      levelState.dawnExpired = true;
+      return;
+    }
+
+    // Complex star-bearing calculations from key reference stars
+    const { cx, cy } = getAstrolabeGeometry(gameState.width, gameState.height);
+    const pStar = levelState.l9Stars[0];
+    const sStar = levelState.l9Stars[5];
+    const bearing1 = normalizeAngle(
+      (Math.atan2(pStar.yNorm * gameState.height - cy, pStar.xNorm * gameState.width - cx) * 180) / Math.PI +
+        (levelState.l9Stage === 2 ? 25 : 0)
+    );
+    const bearing2 = normalizeAngle(
+      (Math.atan2(sStar.yNorm * gameState.height - cy, sStar.xNorm * gameState.width - cx) * 180) / Math.PI +
+        (levelState.l9Stage === 2 ? -25 : 0)
+    );
+    levelState.outerTarget = Math.round(bearing1);
+    levelState.innerTarget = Math.round(bearing2);
+
     levelState.temperature = 26 + Math.sin(levelState.elapsedTime * 0.45) * 8;
     if (gameState.keys['KeyW']) levelState.l9Tension = Math.min(1, levelState.l9Tension + 0.4 * dt);
     if (gameState.keys['KeyS']) levelState.l9Tension = Math.max(0, levelState.l9Tension - 0.4 * dt);
@@ -1206,7 +1231,7 @@ function updateCurrentLevel(dt) {
     if (gameState.keys['KeyE']) levelState.l9Freq = Math.min(440, levelState.l9Freq + 55 * dt);
 
     const tensionOk = levelState.l9Tension >= 0.38 && levelState.l9Tension <= 0.68;
-    const freqOk = Math.abs(levelState.l9Freq - levelState.l9TargetFreq) <= 8;
+    const freqOk = Math.abs(levelState.l9Freq - levelState.l9TargetFreq) <= 6;
     const thermalDrift = (levelState.temperature - 22) * 0.6;
     levelState.outerAligned =
       angleDiff(levelState.outerAngle + thermalDrift, levelState.outerTarget) <= levelState.tolerance;
@@ -4189,6 +4214,9 @@ function renderPlayingScreen(w, h) {
     ctx.fillText(`Tension (W/S): ${Math.round(levelState.l9Tension * 100)}% (38-68%)`, panelX + 16, panelY + 106);
     ctx.fillStyle = CONFIG.palette.textSecondary;
     ctx.fillText(`Workshop Temp: ${Math.round(levelState.temperature)}°C`, panelX + 16, panelY + 132);
+    const dawnLeft = Math.max(0, levelState.dawnLimit - levelState.elapsedTime);
+    ctx.fillStyle = dawnLeft < 25 ? '#ff8c69' : CONFIG.palette.textSecondary;
+    ctx.fillText(`Dawn Countdown: ${dawnLeft.toFixed(1)}s`, panelX + 16, panelY + 152);
     ctx.restore();
   }
 
@@ -4200,13 +4228,17 @@ function renderPlayingScreen(w, h) {
     setScreen('title');
   });
 
-  if (levelState.obsFailed || levelState.mapFailed || levelState.timeOutL8) {
+  if (levelState.obsFailed || levelState.mapFailed || levelState.timeOutL8 || levelState.dawnExpired) {
     ctx.fillStyle = 'rgba(5, 8, 20, 0.78)';
     ctx.fillRect(0, 0, w, h);
     ctx.fillStyle = '#ff6b6b';
     ctx.font = `700 30px ${CONFIG.fonts.display}`;
     ctx.textAlign = 'center';
-    ctx.fillText(levelState.timeOutL8 ? 'TIME EXPIRED' : 'OUT OF ATTEMPTS', w * 0.5, h * 0.44);
+    ctx.fillText(
+      levelState.dawnExpired ? 'DAWN HAS ARRIVED' : levelState.timeOutL8 ? 'TIME EXPIRED' : 'OUT OF ATTEMPTS',
+      w * 0.5,
+      h * 0.44
+    );
     const retryTarget = levelState.currentLevel;
     drawButton('retryL', w * 0.5 - 100, h * 0.52, 200, 44, `RETRY LEVEL ${retryTarget}`, () => {
       startLevel(retryTarget);
