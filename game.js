@@ -69,6 +69,42 @@ const gameState = {
   keys: {},
 };
 
+const SAVE_KEY = 'luthier_astrolabe_save_v1';
+
+function loadProgress() {
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (!raw) return;
+    const data = JSON.parse(raw);
+    if (typeof data.unlockedLevels === 'number') {
+      playerState.unlockedLevels = Math.max(1, Math.min(10, data.unlockedLevels));
+    }
+    if (typeof data.score === 'number') {
+      playerState.score = data.score;
+    }
+    if (Array.isArray(data.completedLevels)) {
+      playerState.completedLevels = data.completedLevels;
+    }
+  } catch (e) {
+    // Ignore storage errors
+  }
+}
+
+function saveProgress() {
+  try {
+    localStorage.setItem(
+      SAVE_KEY,
+      JSON.stringify({
+        unlockedLevels: playerState.unlockedLevels,
+        score: playerState.score,
+        completedLevels: playerState.completedLevels || [],
+      })
+    );
+  } catch (e) {
+    // Ignore storage errors
+  }
+}
+
 const playerState = {
   name: 'Apprentice',
   x: 0,
@@ -78,6 +114,7 @@ const playerState = {
   resonance: 100,
   activeTool: 'Tuning Fork',
   unlockedLevels: 1,
+  completedLevels: [],
 };
 
 const levelState = {
@@ -938,8 +975,13 @@ function handleKeyDown(event) {
     if (levelState.currentLevel === 8) switchInstrument(2);
   }
 
+  if (event.code === 'KeyP' && gameState.screen === 'playing' && !levelState.isComplete) {
+    levelState.isPaused = !levelState.isPaused;
+  }
   if (event.code === 'Escape') {
-    if (gameState.screen === 'instructions' || gameState.screen === 'playing') {
+    if (gameState.screen === 'playing' && !levelState.isComplete) {
+      levelState.isPaused = !levelState.isPaused;
+    } else if (gameState.screen === 'instructions' || gameState.screen === 'levelSelect') {
       setScreen('title');
     }
   }
@@ -1401,23 +1443,13 @@ function updateCurrentLevel(dt) {
       } else {
         levelState.isComplete = true;
         playerState.score += levelState.currentLevel * 100;
-        if (levelState.currentLevel === 1 && playerState.unlockedLevels < 2) {
-          playerState.unlockedLevels = 2;
-        } else if (levelState.currentLevel === 2 && playerState.unlockedLevels < 3) {
-          playerState.unlockedLevels = 3;
-        } else if (levelState.currentLevel === 4 && playerState.unlockedLevels < 5) {
-          playerState.unlockedLevels = 5;
-        } else if (levelState.currentLevel === 5 && playerState.unlockedLevels < 6) {
-          playerState.unlockedLevels = 6;
-        } else if (levelState.currentLevel === 6 && playerState.unlockedLevels < 7) {
-          playerState.unlockedLevels = 7;
-        } else if (levelState.currentLevel === 7 && playerState.unlockedLevels < 8) {
-          playerState.unlockedLevels = 8;
-        } else if (levelState.currentLevel === 8 && playerState.unlockedLevels < 9) {
-          playerState.unlockedLevels = 9;
-        } else if (levelState.currentLevel === 9 && playerState.unlockedLevels < 10) {
-          playerState.unlockedLevels = 10;
+        if (!playerState.completedLevels.includes(levelState.currentLevel)) {
+          playerState.completedLevels.push(levelState.currentLevel);
         }
+        if (levelState.currentLevel < 10 && playerState.unlockedLevels < levelState.currentLevel + 1) {
+          playerState.unlockedLevels = levelState.currentLevel + 1;
+        }
+        saveProgress();
         playChordChime();
       }
     }
@@ -2253,59 +2285,99 @@ function renderTitleScreen(w, h) {
     });
   }
 
+  // Score & Progress badge on Title Screen
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.font = `14px ${CONFIG.fonts.ui}`;
+  ctx.fillStyle = CONFIG.palette.brassLight;
+  ctx.fillText(
+    `Score: ${playerState.score}   •   Completed: ${playerState.completedLevels.length}/10   •   Unlocked: Level ${playerState.unlockedLevels}`,
+    w * 0.5,
+    h * 0.545
+  );
+  ctx.restore();
+
   // Action Buttons
   const btnW = 240;
-  const btnH = 48;
+  const btnH = 46;
   const btnX = w * 0.5 - btnW / 2;
 
-  drawButton('start', btnX, h * 0.58, btnW, btnH, 'START LEVEL 1', () => {
-    levelState.currentLevel = 1;
+  drawButton('start', btnX, h * 0.59, btnW, btnH, `PLAY LEVEL ${playerState.unlockedLevels}`, () => {
+    levelState.currentLevel = playerState.unlockedLevels;
     setScreen('playing');
   });
 
-  if (playerState.unlockedLevels >= 2) {
-    drawButton('startL2', btnX, h * 0.58 + 56, btnW, btnH, 'PLAY LEVEL 2', () => {
-      levelState.currentLevel = 2;
-      setScreen('playing');
-    });
-    if (playerState.unlockedLevels >= 3) {
-      drawButton('startL3', btnX, h * 0.58 + 112, btnW, btnH, 'PLAY LEVEL 3', () => {
-        levelState.currentLevel = 3;
+  drawButton('levelSelect', btnX, h * 0.59 + 58, btnW, btnH, 'SELECT LEVEL', () => {
+    setScreen('levelSelect');
+  });
+
+  drawButton('instructions', btnX, h * 0.59 + 116, btnW, btnH, 'INSTRUCTIONS', () => {
+    setScreen('instructions');
+  });
+}
+
+function renderLevelSelectScreen(w, h) {
+  ctx.fillStyle = 'rgba(5, 8, 20, 0.72)';
+  ctx.fillRect(0, 0, w, h);
+
+  const panelW = Math.min(720, w * 0.92);
+  const panelH = 380;
+  const panelX = w * 0.5 - panelW / 2;
+  const panelY = h * 0.5 - panelH / 2;
+
+  ctx.save();
+  ctx.fillStyle = CONFIG.palette.panelBg;
+  ctx.strokeStyle = CONFIG.palette.panelBorder;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(panelX, panelY, panelW, panelH, 12);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = CONFIG.palette.brassLight;
+  ctx.font = `700 26px ${CONFIG.fonts.display}`;
+  ctx.fillText('SELECT LEVEL', w * 0.5, panelY + 42);
+
+  ctx.fillStyle = CONFIG.palette.textSecondary;
+  ctx.font = `14px ${CONFIG.fonts.ui}`;
+  ctx.fillText(
+    `Score: ${playerState.score}   •   Completed: ${playerState.completedLevels.length}/10`,
+    w * 0.5,
+    panelY + 72
+  );
+  ctx.restore();
+
+  const cols = 5;
+  const cellW = 116;
+  const cellH = 62;
+  const gap = 16;
+  const gridW = cols * cellW + (cols - 1) * gap;
+  const startX = w * 0.5 - gridW / 2;
+  const startY = panelY + 105;
+
+  for (let i = 1; i <= 10; i++) {
+    const col = (i - 1) % cols;
+    const row = Math.floor((i - 1) / cols);
+    const bx = startX + col * (cellW + gap);
+    const by = startY + row * (cellH + gap);
+    const unlocked = i <= playerState.unlockedLevels;
+    const done = playerState.completedLevels.includes(i);
+    const label = unlocked ? `LVL ${i}${done ? ' ✓' : ''}` : `🔒 ${i}`;
+
+    drawButton(`lvl_${i}`, bx, by, cellW, cellH, label, () => {
+      if (unlocked) {
+        levelState.currentLevel = i;
         setScreen('playing');
-      });
-      if (playerState.unlockedLevels >= 4) {
-        drawButton('startL4', btnX, h * 0.58 + 168, btnW, btnH, 'PLAY LEVEL 4', () => {
-          levelState.currentLevel = 4;
-          setScreen('playing');
-        });
-        if (playerState.unlockedLevels >= 5) {
-          drawButton('startL5', btnX, h * 0.58 + 224, btnW, btnH, 'PLAY LEVEL 5', () => {
-            levelState.currentLevel = 5;
-            setScreen('playing');
-          });
-          drawButton('instructions', btnX, h * 0.58 + 280, btnW, btnH, 'INSTRUCTIONS', () => {
-            setScreen('instructions');
-          });
-        } else {
-          drawButton('instructions', btnX, h * 0.58 + 224, btnW, btnH, 'INSTRUCTIONS', () => {
-            setScreen('instructions');
-          });
-        }
       } else {
-        drawButton('instructions', btnX, h * 0.58 + 168, btnW, btnH, 'INSTRUCTIONS', () => {
-          setScreen('instructions');
-        });
+        playTone(130, 0.14, 0.05, 'sawtooth');
       }
-    } else {
-      drawButton('instructions', btnX, h * 0.58 + 112, btnW, btnH, 'INSTRUCTIONS', () => {
-        setScreen('instructions');
-      });
-    }
-  } else {
-    drawButton('instructions', btnX, h * 0.58 + 64, btnW, btnH, 'INSTRUCTIONS', () => {
-      setScreen('instructions');
     });
   }
+
+  drawButton('backFromSelect', w * 0.5 - 100, panelY + panelH - 64, 200, 44, 'BACK', () => {
+    setScreen('title');
+  });
 }
 
 function renderInstructionsScreen(w, h) {
@@ -3377,22 +3449,28 @@ function renderLevelCompleteScreen(w, h) {
   ctx.textAlign = 'center';
   ctx.fillStyle = '#82e6aa';
   ctx.font = `700 28px ${CONFIG.fonts.display}`;
-  ctx.fillText(`LEVEL ${levelState.currentLevel} COMPLETE`, w * 0.5, panelY + 54);
+  ctx.fillText(
+    levelState.currentLevel === 10 ? 'GRAND VICTORY!' : `LEVEL ${levelState.currentLevel} COMPLETE`,
+    w * 0.5,
+    panelY + 54
+  );
 
   ctx.fillStyle = CONFIG.palette.textPrimary;
   ctx.font = `20px ${CONFIG.fonts.body}`;
   ctx.fillText(
-    `All ${levelState.totalObjectives} altitude rings attuned in ${levelState.elapsedTime.toFixed(1)}s.`,
+    levelState.currentLevel === 10
+      ? 'Master Luthier! All 10 celestial instruments are attuned.'
+      : `All ${levelState.totalObjectives} objectives attuned in ${levelState.elapsedTime.toFixed(1)}s.`,
     w * 0.5,
     panelY + 106
   );
   ctx.fillStyle = CONFIG.palette.textSecondary;
   ctx.font = `15px ${CONFIG.fonts.ui}`;
-  const anglesText =
-    levelState.currentLevel === 1
-      ? `Outer: ${Math.round(levelState.outerAngle)}°  |  Inner: ${Math.round(levelState.innerAngle)}°`
-      : `Outer: ${Math.round(levelState.outerAngle)}°  |  Mid: ${Math.round(levelState.middleAngle)}°  |  Inner: ${Math.round(levelState.innerAngle)}°`;
-  ctx.fillText(anglesText, w * 0.5, panelY + 146);
+  ctx.fillText(
+    `Total Score: ${playerState.score}   |   Completed: ${playerState.completedLevels.length}/10`,
+    w * 0.5,
+    panelY + 146
+  );
   if (levelState.currentLevel === 6) {
     const idx = levelState.selectedStringIndex;
     const st = levelState.strings[idx];
@@ -4309,6 +4387,10 @@ function renderPlayingScreen(w, h) {
     ctx.restore();
   }
 
+  drawButton('pause', w - 370, 20, 110, 38, levelState.isPaused ? 'RESUME' : 'PAUSE', () => {
+    levelState.isPaused = !levelState.isPaused;
+  });
+
   drawButton('mute', w - 250, 20, 110, 38, levelState.isMuted ? 'UNMUTE' : 'MUTE', () => {
     levelState.isMuted = !levelState.isMuted;
   });
@@ -4316,6 +4398,27 @@ function renderPlayingScreen(w, h) {
   drawButton('menu', w - 130, 20, 110, 38, 'MENU', () => {
     setScreen('title');
   });
+
+  if (levelState.isPaused && !levelState.isComplete) {
+    ctx.fillStyle = 'rgba(5, 8, 20, 0.72)';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = CONFIG.palette.brassLight;
+    ctx.font = `700 32px ${CONFIG.fonts.display}`;
+    ctx.textAlign = 'center';
+    ctx.fillText('PAUSED', w * 0.5, h * 0.38);
+
+    drawButton('resumeBtn', w * 0.5 - 100, h * 0.45, 200, 44, 'RESUME', () => {
+      levelState.isPaused = false;
+    });
+    drawButton('restartBtn', w * 0.5 - 100, h * 0.45 + 58, 200, 44, 'RESTART LEVEL', () => {
+      levelState.isPaused = false;
+      startLevel(levelState.currentLevel);
+    });
+    drawButton('pauseMenuBtn', w * 0.5 - 100, h * 0.45 + 116, 200, 44, 'MAIN MENU', () => {
+      levelState.isPaused = false;
+      setScreen('title');
+    });
+  }
 
   if (levelState.obsFailed || levelState.mapFailed || levelState.timeOutL8 || levelState.dawnExpired || levelState.l10TimeOut) {
     ctx.fillStyle = 'rgba(5, 8, 20, 0.78)';
@@ -4350,6 +4453,8 @@ function render() {
 
   if (gameState.screen === 'title') {
     renderTitleScreen(w, h);
+  } else if (gameState.screen === 'levelSelect') {
+    renderLevelSelectScreen(w, h);
   } else if (gameState.screen === 'instructions') {
     renderInstructionsScreen(w, h);
   } else if (gameState.screen === 'playing') {
@@ -4376,6 +4481,7 @@ function gameLoop(timestamp) {
 }
 
 function initGame() {
+  loadProgress();
   initEnvironment();
   resizeCanvas();
   setupEventListeners();
