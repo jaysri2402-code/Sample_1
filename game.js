@@ -144,6 +144,13 @@ const levelState = {
   tempCycleTimer: 0,
   tempWarningActive: false,
   thermalScale: 1,
+  thermalScaleOuter: 1,
+  thermalScaleInner: 1,
+  thermalCompensated: false,
+  compTimer: 0,
+  compCooldown: 0,
+  stabilityProgress: 0,
+  tempStage: 1,
 };
 
 // ============================================================================
@@ -499,6 +506,13 @@ function startLevel(levelNum) {
     levelState.tempCycleTimer = 0;
     levelState.tempWarningActive = false;
     levelState.thermalScale = 1;
+    levelState.thermalScaleOuter = 1;
+    levelState.thermalScaleInner = 1;
+    levelState.thermalCompensated = false;
+    levelState.compTimer = 0;
+    levelState.compCooldown = 0;
+    levelState.stabilityProgress = 0;
+    levelState.tempStage = 1;
   }
 }
 
@@ -663,6 +677,14 @@ function handleKeyDown(event) {
       attemptLevel3Lock();
     }
   }
+  if (event.code === 'KeyC' && gameState.screen === 'playing' && levelState.currentLevel === 5) {
+    if (levelState.compCooldown <= 0 && !levelState.thermalCompensated) {
+      levelState.thermalCompensated = true;
+      levelState.compTimer = 4.0;
+      levelState.compCooldown = 6.0;
+      playTone(392, 0.2, 0.08, 'triangle');
+    }
+  }
   if (event.code === 'KeyM') {
     levelState.isMuted = !levelState.isMuted;
   }
@@ -821,7 +843,7 @@ function updateCurrentLevel(dt) {
   }
 
   if (levelState.currentLevel === 5) {
-    // Workshop temperature simulation (cycles every 10s: 22°C -> 38°C -> 10°C)
+    // Workshop temperature simulation (multiple transitions: 22°C -> 38°C -> 10°C)
     levelState.tempCycleTimer += dt;
     const cyclePos = levelState.tempCycleTimer % 10;
     levelState.tempWarningActive = cyclePos >= 7.5;
@@ -830,19 +852,34 @@ function updateCurrentLevel(dt) {
     levelState.targetTemperature = phase === 0 ? 22 : phase === 1 ? 38 : 10;
     levelState.temperature += (levelState.targetTemperature - levelState.temperature) * Math.min(1, dt * 1.8);
 
-    // Warm expansion & cool contraction
-    levelState.thermalScale = 1 + (levelState.temperature - 22) * 0.008;
+    // Different ring expansion rates (Outer expands faster than Inner)
+    levelState.thermalScaleOuter = 1 + (levelState.temperature - 22) * 0.0095;
+    levelState.thermalScaleInner = 1 + (levelState.temperature - 22) * 0.0045;
+    levelState.thermalScale = levelState.thermalScaleOuter;
+
+    // Temperature compensation cooldown & active timer
+    if (levelState.compTimer > 0) {
+      levelState.compTimer = Math.max(0, levelState.compTimer - dt);
+      if (levelState.compTimer <= 0) levelState.thermalCompensated = false;
+    }
+    if (levelState.compCooldown > 0) {
+      levelState.compCooldown = Math.max(0, levelState.compCooldown - dt);
+    }
   }
 
-  // Alignment detection (Level 5 includes temperature-dependent calibration offset)
-  const thermalOffset = levelState.currentLevel === 5 ? (levelState.temperature - 22) * 0.8 : 0;
+  // Alignment detection (Level 5 includes different thermal drift rates + compensation)
+  const compFactor = levelState.thermalCompensated ? 0.3 : 1.0;
+  const outerThermalOffset =
+    levelState.currentLevel === 5 ? (levelState.temperature - 22) * 0.95 * compFactor : 0;
+  const innerThermalOffset =
+    levelState.currentLevel === 5 ? (levelState.temperature - 22) * 0.55 * compFactor : 0;
   levelState.outerAligned =
-    angleDiff(levelState.outerAngle + thermalOffset, levelState.outerTarget) <= levelState.tolerance;
+    angleDiff(levelState.outerAngle + outerThermalOffset, levelState.outerTarget) <= levelState.tolerance;
   levelState.middleAligned =
     levelState.currentLevel < 2 ||
     angleDiff(levelState.middleAngle, levelState.middleTarget) <= levelState.tolerance;
   levelState.innerAligned =
-    angleDiff(levelState.innerAngle - thermalOffset, levelState.innerTarget) <= levelState.tolerance;
+    angleDiff(levelState.innerAngle - innerThermalOffset, levelState.innerTarget) <= levelState.tolerance;
 
   if (levelState.currentLevel === 2 || levelState.currentLevel === 3) {
     levelState.completedObjectives =
@@ -864,12 +901,23 @@ function updateCurrentLevel(dt) {
   if (allAligned && !levelState.obsFailed) {
     levelState.completionHoldTime += dt;
     levelState.completionAnimProgress = Math.min(1, levelState.completionHoldTime / 0.65);
-    if (levelState.completionHoldTime >= 0.65) {
+    if (levelState.currentLevel === 5) {
+      levelState.stabilityProgress = Math.min(1, levelState.completionHoldTime / 1.1);
+    }
+    const holdRequired = levelState.currentLevel === 5 ? 1.1 : 0.65;
+    if (levelState.completionHoldTime >= holdRequired) {
       if (levelState.currentLevel === 4 && levelState.obsStage < 3) {
         levelState.obsStage++;
         levelState.completionHoldTime = 0;
         levelState.completionAnimProgress = 0;
         playTone(440, 0.25, 0.08, 'triangle');
+      } else if (levelState.currentLevel === 5 && levelState.tempStage < 3) {
+        levelState.tempStage++;
+        levelState.outerTarget = normalizeAngle(levelState.outerTarget + 65);
+        levelState.innerTarget = normalizeAngle(levelState.innerTarget - 50);
+        levelState.completionHoldTime = 0;
+        levelState.stabilityProgress = 0;
+        playTone(523, 0.28, 0.09, 'triangle');
       } else {
         levelState.isComplete = true;
         playerState.score += levelState.currentLevel * 100;
@@ -886,6 +934,9 @@ function updateCurrentLevel(dt) {
   } else {
     levelState.completionHoldTime = 0;
     levelState.completionAnimProgress = 0;
+    if (levelState.currentLevel === 5) {
+      levelState.stabilityProgress = Math.max(0, levelState.stabilityProgress - dt * 0.6);
+    }
   }
 }
 
@@ -948,9 +999,29 @@ function renderStarrySky(w, h) {
       levelState.temperature > 26 ? 'Warm (Expanded)' : levelState.temperature < 18 ? 'Cool (Contracted)' : 'Neutral';
     ctx.fillStyle =
       levelState.temperature > 26 ? '#ff9f68' : levelState.temperature < 18 ? '#7cc6ff' : CONFIG.palette.textSecondary;
-    ctx.fillText(`Temp: ${Math.round(levelState.temperature)}°C — ${tLabel}`, 34, rowY);
+    ctx.fillText(
+      `Temp: ${Math.round(levelState.temperature)}°C (${tLabel}) • Stage ${levelState.tempStage}/3`,
+      34,
+      rowY
+    );
   }
   ctx.restore();
+
+  if (levelState.currentLevel === 5 && !levelState.isComplete) {
+    const compLabel = levelState.thermalCompensated
+      ? `COMPENSATING (${levelState.compTimer.toFixed(1)}s)`
+      : levelState.compCooldown > 0
+        ? `COOLDOWN (${levelState.compCooldown.toFixed(1)}s)`
+        : 'COMPENSATE (C)';
+    drawButton('compensate', 20, 200, 210, 38, compLabel, () => {
+      if (levelState.compCooldown <= 0 && !levelState.thermalCompensated) {
+        levelState.thermalCompensated = true;
+        levelState.compTimer = 4.0;
+        levelState.compCooldown = 6.0;
+        playTone(392, 0.2, 0.08, 'triangle');
+      }
+    });
+  }
 }
 
 function renderWorkshopArchitecture(w, h) {
@@ -1069,9 +1140,29 @@ function renderAstrolabe(cx, cy, radius, rotationSpeed) {
       levelState.temperature > 26 ? 'Warm (Expanded)' : levelState.temperature < 18 ? 'Cool (Contracted)' : 'Neutral';
     ctx.fillStyle =
       levelState.temperature > 26 ? '#ff9f68' : levelState.temperature < 18 ? '#7cc6ff' : CONFIG.palette.textSecondary;
-    ctx.fillText(`Temp: ${Math.round(levelState.temperature)}°C — ${tLabel}`, 34, rowY);
+    ctx.fillText(
+      `Temp: ${Math.round(levelState.temperature)}°C (${tLabel}) • Stage ${levelState.tempStage}/3`,
+      34,
+      rowY
+    );
   }
   ctx.restore();
+
+  if (levelState.currentLevel === 5 && !levelState.isComplete) {
+    const compLabel = levelState.thermalCompensated
+      ? `COMPENSATING (${levelState.compTimer.toFixed(1)}s)`
+      : levelState.compCooldown > 0
+        ? `COOLDOWN (${levelState.compCooldown.toFixed(1)}s)`
+        : 'COMPENSATE (C)';
+    drawButton('compensate', 20, 200, 210, 38, compLabel, () => {
+      if (levelState.compCooldown <= 0 && !levelState.thermalCompensated) {
+        levelState.thermalCompensated = true;
+        levelState.compTimer = 4.0;
+        levelState.compCooldown = 6.0;
+        playTone(392, 0.2, 0.08, 'triangle');
+      }
+    });
+  }
 
   // Center pin
   ctx.fillStyle = CONFIG.palette.brassLight;
@@ -1085,9 +1176,29 @@ function renderAstrolabe(cx, cy, radius, rotationSpeed) {
       levelState.temperature > 26 ? 'Warm (Expanded)' : levelState.temperature < 18 ? 'Cool (Contracted)' : 'Neutral';
     ctx.fillStyle =
       levelState.temperature > 26 ? '#ff9f68' : levelState.temperature < 18 ? '#7cc6ff' : CONFIG.palette.textSecondary;
-    ctx.fillText(`Temp: ${Math.round(levelState.temperature)}°C — ${tLabel}`, 34, rowY);
+    ctx.fillText(
+      `Temp: ${Math.round(levelState.temperature)}°C (${tLabel}) • Stage ${levelState.tempStage}/3`,
+      34,
+      rowY
+    );
   }
   ctx.restore();
+
+  if (levelState.currentLevel === 5 && !levelState.isComplete) {
+    const compLabel = levelState.thermalCompensated
+      ? `COMPENSATING (${levelState.compTimer.toFixed(1)}s)`
+      : levelState.compCooldown > 0
+        ? `COOLDOWN (${levelState.compCooldown.toFixed(1)}s)`
+        : 'COMPENSATE (C)';
+    drawButton('compensate', 20, 200, 210, 38, compLabel, () => {
+      if (levelState.compCooldown <= 0 && !levelState.thermalCompensated) {
+        levelState.thermalCompensated = true;
+        levelState.compTimer = 4.0;
+        levelState.compCooldown = 6.0;
+        playTone(392, 0.2, 0.08, 'triangle');
+      }
+    });
+  }
 }
 
 function renderAcousticLute(x, y, scale) {
@@ -1133,9 +1244,29 @@ function renderAcousticLute(x, y, scale) {
       levelState.temperature > 26 ? 'Warm (Expanded)' : levelState.temperature < 18 ? 'Cool (Contracted)' : 'Neutral';
     ctx.fillStyle =
       levelState.temperature > 26 ? '#ff9f68' : levelState.temperature < 18 ? '#7cc6ff' : CONFIG.palette.textSecondary;
-    ctx.fillText(`Temp: ${Math.round(levelState.temperature)}°C — ${tLabel}`, 34, rowY);
+    ctx.fillText(
+      `Temp: ${Math.round(levelState.temperature)}°C (${tLabel}) • Stage ${levelState.tempStage}/3`,
+      34,
+      rowY
+    );
   }
   ctx.restore();
+
+  if (levelState.currentLevel === 5 && !levelState.isComplete) {
+    const compLabel = levelState.thermalCompensated
+      ? `COMPENSATING (${levelState.compTimer.toFixed(1)}s)`
+      : levelState.compCooldown > 0
+        ? `COOLDOWN (${levelState.compCooldown.toFixed(1)}s)`
+        : 'COMPENSATE (C)';
+    drawButton('compensate', 20, 200, 210, 38, compLabel, () => {
+      if (levelState.compCooldown <= 0 && !levelState.thermalCompensated) {
+        levelState.thermalCompensated = true;
+        levelState.compTimer = 4.0;
+        levelState.compCooldown = 6.0;
+        playTone(392, 0.2, 0.08, 'triangle');
+      }
+    });
+  }
 }
 
 function renderCandle(x, y) {
@@ -1226,9 +1357,29 @@ function drawButton(id, x, y, w, h, label, onClick) {
       levelState.temperature > 26 ? 'Warm (Expanded)' : levelState.temperature < 18 ? 'Cool (Contracted)' : 'Neutral';
     ctx.fillStyle =
       levelState.temperature > 26 ? '#ff9f68' : levelState.temperature < 18 ? '#7cc6ff' : CONFIG.palette.textSecondary;
-    ctx.fillText(`Temp: ${Math.round(levelState.temperature)}°C — ${tLabel}`, 34, rowY);
+    ctx.fillText(
+      `Temp: ${Math.round(levelState.temperature)}°C (${tLabel}) • Stage ${levelState.tempStage}/3`,
+      34,
+      rowY
+    );
   }
   ctx.restore();
+
+  if (levelState.currentLevel === 5 && !levelState.isComplete) {
+    const compLabel = levelState.thermalCompensated
+      ? `COMPENSATING (${levelState.compTimer.toFixed(1)}s)`
+      : levelState.compCooldown > 0
+        ? `COOLDOWN (${levelState.compCooldown.toFixed(1)}s)`
+        : 'COMPENSATE (C)';
+    drawButton('compensate', 20, 200, 210, 38, compLabel, () => {
+      if (levelState.compCooldown <= 0 && !levelState.thermalCompensated) {
+        levelState.thermalCompensated = true;
+        levelState.compTimer = 4.0;
+        levelState.compCooldown = 6.0;
+        playTone(392, 0.2, 0.08, 'triangle');
+      }
+    });
+  }
 }
 
 function renderTitleScreen(w, h) {
@@ -1259,9 +1410,29 @@ function renderTitleScreen(w, h) {
       levelState.temperature > 26 ? 'Warm (Expanded)' : levelState.temperature < 18 ? 'Cool (Contracted)' : 'Neutral';
     ctx.fillStyle =
       levelState.temperature > 26 ? '#ff9f68' : levelState.temperature < 18 ? '#7cc6ff' : CONFIG.palette.textSecondary;
-    ctx.fillText(`Temp: ${Math.round(levelState.temperature)}°C — ${tLabel}`, 34, rowY);
+    ctx.fillText(
+      `Temp: ${Math.round(levelState.temperature)}°C (${tLabel}) • Stage ${levelState.tempStage}/3`,
+      34,
+      rowY
+    );
   }
   ctx.restore();
+
+  if (levelState.currentLevel === 5 && !levelState.isComplete) {
+    const compLabel = levelState.thermalCompensated
+      ? `COMPENSATING (${levelState.compTimer.toFixed(1)}s)`
+      : levelState.compCooldown > 0
+        ? `COOLDOWN (${levelState.compCooldown.toFixed(1)}s)`
+        : 'COMPENSATE (C)';
+    drawButton('compensate', 20, 200, 210, 38, compLabel, () => {
+      if (levelState.compCooldown <= 0 && !levelState.thermalCompensated) {
+        levelState.thermalCompensated = true;
+        levelState.compTimer = 4.0;
+        levelState.compCooldown = 6.0;
+        playTone(392, 0.2, 0.08, 'triangle');
+      }
+    });
+  }
 
   // Action Buttons
   const btnW = 240;
@@ -1360,9 +1531,29 @@ function renderInstructionsScreen(w, h) {
       levelState.temperature > 26 ? 'Warm (Expanded)' : levelState.temperature < 18 ? 'Cool (Contracted)' : 'Neutral';
     ctx.fillStyle =
       levelState.temperature > 26 ? '#ff9f68' : levelState.temperature < 18 ? '#7cc6ff' : CONFIG.palette.textSecondary;
-    ctx.fillText(`Temp: ${Math.round(levelState.temperature)}°C — ${tLabel}`, 34, rowY);
+    ctx.fillText(
+      `Temp: ${Math.round(levelState.temperature)}°C (${tLabel}) • Stage ${levelState.tempStage}/3`,
+      34,
+      rowY
+    );
   }
   ctx.restore();
+
+  if (levelState.currentLevel === 5 && !levelState.isComplete) {
+    const compLabel = levelState.thermalCompensated
+      ? `COMPENSATING (${levelState.compTimer.toFixed(1)}s)`
+      : levelState.compCooldown > 0
+        ? `COOLDOWN (${levelState.compCooldown.toFixed(1)}s)`
+        : 'COMPENSATE (C)';
+    drawButton('compensate', 20, 200, 210, 38, compLabel, () => {
+      if (levelState.compCooldown <= 0 && !levelState.thermalCompensated) {
+        levelState.thermalCompensated = true;
+        levelState.compTimer = 4.0;
+        levelState.compCooldown = 6.0;
+        playTone(392, 0.2, 0.08, 'triangle');
+      }
+    });
+  }
 
   drawButton('back', w * 0.5 - 100, panelY + panelH - 68, 200, 44, 'BACK', () => {
     setScreen('title');
@@ -1415,9 +1606,29 @@ function renderTargetStar(cx, cy, radius, targetDeg, isAligned, label) {
       levelState.temperature > 26 ? 'Warm (Expanded)' : levelState.temperature < 18 ? 'Cool (Contracted)' : 'Neutral';
     ctx.fillStyle =
       levelState.temperature > 26 ? '#ff9f68' : levelState.temperature < 18 ? '#7cc6ff' : CONFIG.palette.textSecondary;
-    ctx.fillText(`Temp: ${Math.round(levelState.temperature)}°C — ${tLabel}`, 34, rowY);
+    ctx.fillText(
+      `Temp: ${Math.round(levelState.temperature)}°C (${tLabel}) • Stage ${levelState.tempStage}/3`,
+      34,
+      rowY
+    );
   }
   ctx.restore();
+
+  if (levelState.currentLevel === 5 && !levelState.isComplete) {
+    const compLabel = levelState.thermalCompensated
+      ? `COMPENSATING (${levelState.compTimer.toFixed(1)}s)`
+      : levelState.compCooldown > 0
+        ? `COOLDOWN (${levelState.compCooldown.toFixed(1)}s)`
+        : 'COMPENSATE (C)';
+    drawButton('compensate', 20, 200, 210, 38, compLabel, () => {
+      if (levelState.compCooldown <= 0 && !levelState.thermalCompensated) {
+        levelState.thermalCompensated = true;
+        levelState.compTimer = 4.0;
+        levelState.compCooldown = 6.0;
+        playTone(392, 0.2, 0.08, 'triangle');
+      }
+    });
+  }
 }
 
 function renderInteractiveRing(cx, cy, radius, angleDeg, isAligned, isActive) {
@@ -1468,9 +1679,29 @@ function renderInteractiveRing(cx, cy, radius, angleDeg, isAligned, isActive) {
       levelState.temperature > 26 ? 'Warm (Expanded)' : levelState.temperature < 18 ? 'Cool (Contracted)' : 'Neutral';
     ctx.fillStyle =
       levelState.temperature > 26 ? '#ff9f68' : levelState.temperature < 18 ? '#7cc6ff' : CONFIG.palette.textSecondary;
-    ctx.fillText(`Temp: ${Math.round(levelState.temperature)}°C — ${tLabel}`, 34, rowY);
+    ctx.fillText(
+      `Temp: ${Math.round(levelState.temperature)}°C (${tLabel}) • Stage ${levelState.tempStage}/3`,
+      34,
+      rowY
+    );
   }
   ctx.restore();
+
+  if (levelState.currentLevel === 5 && !levelState.isComplete) {
+    const compLabel = levelState.thermalCompensated
+      ? `COMPENSATING (${levelState.compTimer.toFixed(1)}s)`
+      : levelState.compCooldown > 0
+        ? `COOLDOWN (${levelState.compCooldown.toFixed(1)}s)`
+        : 'COMPENSATE (C)';
+    drawButton('compensate', 20, 200, 210, 38, compLabel, () => {
+      if (levelState.compCooldown <= 0 && !levelState.thermalCompensated) {
+        levelState.thermalCompensated = true;
+        levelState.compTimer = 4.0;
+        levelState.compCooldown = 6.0;
+        playTone(392, 0.2, 0.08, 'triangle');
+      }
+    });
+  }
 }
 
 function renderAstrolabePuzzle(w, h) {
@@ -1545,9 +1776,29 @@ function renderAstrolabePuzzle(w, h) {
       levelState.temperature > 26 ? 'Warm (Expanded)' : levelState.temperature < 18 ? 'Cool (Contracted)' : 'Neutral';
     ctx.fillStyle =
       levelState.temperature > 26 ? '#ff9f68' : levelState.temperature < 18 ? '#7cc6ff' : CONFIG.palette.textSecondary;
-    ctx.fillText(`Temp: ${Math.round(levelState.temperature)}°C — ${tLabel}`, 34, rowY);
+    ctx.fillText(
+      `Temp: ${Math.round(levelState.temperature)}°C (${tLabel}) • Stage ${levelState.tempStage}/3`,
+      34,
+      rowY
+    );
   }
   ctx.restore();
+
+  if (levelState.currentLevel === 5 && !levelState.isComplete) {
+    const compLabel = levelState.thermalCompensated
+      ? `COMPENSATING (${levelState.compTimer.toFixed(1)}s)`
+      : levelState.compCooldown > 0
+        ? `COOLDOWN (${levelState.compCooldown.toFixed(1)}s)`
+        : 'COMPENSATE (C)';
+    drawButton('compensate', 20, 200, 210, 38, compLabel, () => {
+      if (levelState.compCooldown <= 0 && !levelState.thermalCompensated) {
+        levelState.thermalCompensated = true;
+        levelState.compTimer = 4.0;
+        levelState.compCooldown = 6.0;
+        playTone(392, 0.2, 0.08, 'triangle');
+      }
+    });
+  }
   }
 
   // Subtle dark backing plate with rotating celestial reference ring
@@ -1575,9 +1826,29 @@ function renderAstrolabePuzzle(w, h) {
       levelState.temperature > 26 ? 'Warm (Expanded)' : levelState.temperature < 18 ? 'Cool (Contracted)' : 'Neutral';
     ctx.fillStyle =
       levelState.temperature > 26 ? '#ff9f68' : levelState.temperature < 18 ? '#7cc6ff' : CONFIG.palette.textSecondary;
-    ctx.fillText(`Temp: ${Math.round(levelState.temperature)}°C — ${tLabel}`, 34, rowY);
+    ctx.fillText(
+      `Temp: ${Math.round(levelState.temperature)}°C (${tLabel}) • Stage ${levelState.tempStage}/3`,
+      34,
+      rowY
+    );
   }
   ctx.restore();
+
+  if (levelState.currentLevel === 5 && !levelState.isComplete) {
+    const compLabel = levelState.thermalCompensated
+      ? `COMPENSATING (${levelState.compTimer.toFixed(1)}s)`
+      : levelState.compCooldown > 0
+        ? `COOLDOWN (${levelState.compCooldown.toFixed(1)}s)`
+        : 'COMPENSATE (C)';
+    drawButton('compensate', 20, 200, 210, 38, compLabel, () => {
+      if (levelState.compCooldown <= 0 && !levelState.thermalCompensated) {
+        levelState.thermalCompensated = true;
+        levelState.compTimer = 4.0;
+        levelState.compCooldown = 6.0;
+        playTone(392, 0.2, 0.08, 'triangle');
+      }
+    });
+  }
 
   // Target star bearing indicators
   renderTargetStar(
@@ -1670,9 +1941,29 @@ function renderAstrolabePuzzle(w, h) {
       levelState.temperature > 26 ? 'Warm (Expanded)' : levelState.temperature < 18 ? 'Cool (Contracted)' : 'Neutral';
     ctx.fillStyle =
       levelState.temperature > 26 ? '#ff9f68' : levelState.temperature < 18 ? '#7cc6ff' : CONFIG.palette.textSecondary;
-    ctx.fillText(`Temp: ${Math.round(levelState.temperature)}°C — ${tLabel}`, 34, rowY);
+    ctx.fillText(
+      `Temp: ${Math.round(levelState.temperature)}°C (${tLabel}) • Stage ${levelState.tempStage}/3`,
+      34,
+      rowY
+    );
   }
   ctx.restore();
+
+  if (levelState.currentLevel === 5 && !levelState.isComplete) {
+    const compLabel = levelState.thermalCompensated
+      ? `COMPENSATING (${levelState.compTimer.toFixed(1)}s)`
+      : levelState.compCooldown > 0
+        ? `COOLDOWN (${levelState.compCooldown.toFixed(1)}s)`
+        : 'COMPENSATE (C)';
+    drawButton('compensate', 20, 200, 210, 38, compLabel, () => {
+      if (levelState.compCooldown <= 0 && !levelState.thermalCompensated) {
+        levelState.thermalCompensated = true;
+        levelState.compTimer = 4.0;
+        levelState.compCooldown = 6.0;
+        playTone(392, 0.2, 0.08, 'triangle');
+      }
+    });
+  }
     });
 
     // Triangulation intersection & alignment feedback
@@ -1707,9 +1998,29 @@ function renderAstrolabePuzzle(w, h) {
       levelState.temperature > 26 ? 'Warm (Expanded)' : levelState.temperature < 18 ? 'Cool (Contracted)' : 'Neutral';
     ctx.fillStyle =
       levelState.temperature > 26 ? '#ff9f68' : levelState.temperature < 18 ? '#7cc6ff' : CONFIG.palette.textSecondary;
-    ctx.fillText(`Temp: ${Math.round(levelState.temperature)}°C — ${tLabel}`, 34, rowY);
+    ctx.fillText(
+      `Temp: ${Math.round(levelState.temperature)}°C (${tLabel}) • Stage ${levelState.tempStage}/3`,
+      34,
+      rowY
+    );
   }
   ctx.restore();
+
+  if (levelState.currentLevel === 5 && !levelState.isComplete) {
+    const compLabel = levelState.thermalCompensated
+      ? `COMPENSATING (${levelState.compTimer.toFixed(1)}s)`
+      : levelState.compCooldown > 0
+        ? `COOLDOWN (${levelState.compCooldown.toFixed(1)}s)`
+        : 'COMPENSATE (C)';
+    drawButton('compensate', 20, 200, 210, 38, compLabel, () => {
+      if (levelState.compCooldown <= 0 && !levelState.thermalCompensated) {
+        levelState.thermalCompensated = true;
+        levelState.compTimer = 4.0;
+        levelState.compCooldown = 6.0;
+        playTone(392, 0.2, 0.08, 'triangle');
+      }
+    });
+  }
     }
   }
 
@@ -1725,9 +2036,29 @@ function renderAstrolabePuzzle(w, h) {
       levelState.temperature > 26 ? 'Warm (Expanded)' : levelState.temperature < 18 ? 'Cool (Contracted)' : 'Neutral';
     ctx.fillStyle =
       levelState.temperature > 26 ? '#ff9f68' : levelState.temperature < 18 ? '#7cc6ff' : CONFIG.palette.textSecondary;
-    ctx.fillText(`Temp: ${Math.round(levelState.temperature)}°C — ${tLabel}`, 34, rowY);
+    ctx.fillText(
+      `Temp: ${Math.round(levelState.temperature)}°C (${tLabel}) • Stage ${levelState.tempStage}/3`,
+      34,
+      rowY
+    );
   }
   ctx.restore();
+
+  if (levelState.currentLevel === 5 && !levelState.isComplete) {
+    const compLabel = levelState.thermalCompensated
+      ? `COMPENSATING (${levelState.compTimer.toFixed(1)}s)`
+      : levelState.compCooldown > 0
+        ? `COOLDOWN (${levelState.compCooldown.toFixed(1)}s)`
+        : 'COMPENSATE (C)';
+    drawButton('compensate', 20, 200, 210, 38, compLabel, () => {
+      if (levelState.compCooldown <= 0 && !levelState.thermalCompensated) {
+        levelState.thermalCompensated = true;
+        levelState.compTimer = 4.0;
+        levelState.compCooldown = 6.0;
+        playTone(392, 0.2, 0.08, 'triangle');
+      }
+    });
+  }
 }
 
 function renderLevelCompleteScreen(w, h) {
@@ -1773,9 +2104,29 @@ function renderLevelCompleteScreen(w, h) {
       levelState.temperature > 26 ? 'Warm (Expanded)' : levelState.temperature < 18 ? 'Cool (Contracted)' : 'Neutral';
     ctx.fillStyle =
       levelState.temperature > 26 ? '#ff9f68' : levelState.temperature < 18 ? '#7cc6ff' : CONFIG.palette.textSecondary;
-    ctx.fillText(`Temp: ${Math.round(levelState.temperature)}°C — ${tLabel}`, 34, rowY);
+    ctx.fillText(
+      `Temp: ${Math.round(levelState.temperature)}°C (${tLabel}) • Stage ${levelState.tempStage}/3`,
+      34,
+      rowY
+    );
   }
   ctx.restore();
+
+  if (levelState.currentLevel === 5 && !levelState.isComplete) {
+    const compLabel = levelState.thermalCompensated
+      ? `COMPENSATING (${levelState.compTimer.toFixed(1)}s)`
+      : levelState.compCooldown > 0
+        ? `COOLDOWN (${levelState.compCooldown.toFixed(1)}s)`
+        : 'COMPENSATE (C)';
+    drawButton('compensate', 20, 200, 210, 38, compLabel, () => {
+      if (levelState.compCooldown <= 0 && !levelState.thermalCompensated) {
+        levelState.thermalCompensated = true;
+        levelState.compTimer = 4.0;
+        levelState.compCooldown = 6.0;
+        playTone(392, 0.2, 0.08, 'triangle');
+      }
+    });
+  }
 
   if (levelState.currentLevel === 1) {
     drawButton('nextLevel', w * 0.5 - 205, panelY + panelH - 72, 190, 44, 'NEXT: LEVEL 2', () => {
@@ -1858,9 +2209,29 @@ function renderLevel3(w, h) {
       levelState.temperature > 26 ? 'Warm (Expanded)' : levelState.temperature < 18 ? 'Cool (Contracted)' : 'Neutral';
     ctx.fillStyle =
       levelState.temperature > 26 ? '#ff9f68' : levelState.temperature < 18 ? '#7cc6ff' : CONFIG.palette.textSecondary;
-    ctx.fillText(`Temp: ${Math.round(levelState.temperature)}°C — ${tLabel}`, 34, rowY);
+    ctx.fillText(
+      `Temp: ${Math.round(levelState.temperature)}°C (${tLabel}) • Stage ${levelState.tempStage}/3`,
+      34,
+      rowY
+    );
   }
   ctx.restore();
+
+  if (levelState.currentLevel === 5 && !levelState.isComplete) {
+    const compLabel = levelState.thermalCompensated
+      ? `COMPENSATING (${levelState.compTimer.toFixed(1)}s)`
+      : levelState.compCooldown > 0
+        ? `COOLDOWN (${levelState.compCooldown.toFixed(1)}s)`
+        : 'COMPENSATE (C)';
+    drawButton('compensate', 20, 200, 210, 38, compLabel, () => {
+      if (levelState.compCooldown <= 0 && !levelState.thermalCompensated) {
+        levelState.thermalCompensated = true;
+        levelState.compTimer = 4.0;
+        levelState.compCooldown = 6.0;
+        playTone(392, 0.2, 0.08, 'triangle');
+      }
+    });
+  }
   });
 
   // Wooden Acoustic Soundboard Panel
@@ -1955,9 +2326,29 @@ function renderLevel3(w, h) {
       levelState.temperature > 26 ? 'Warm (Expanded)' : levelState.temperature < 18 ? 'Cool (Contracted)' : 'Neutral';
     ctx.fillStyle =
       levelState.temperature > 26 ? '#ff9f68' : levelState.temperature < 18 ? '#7cc6ff' : CONFIG.palette.textSecondary;
-    ctx.fillText(`Temp: ${Math.round(levelState.temperature)}°C — ${tLabel}`, 34, rowY);
+    ctx.fillText(
+      `Temp: ${Math.round(levelState.temperature)}°C (${tLabel}) • Stage ${levelState.tempStage}/3`,
+      34,
+      rowY
+    );
   }
   ctx.restore();
+
+  if (levelState.currentLevel === 5 && !levelState.isComplete) {
+    const compLabel = levelState.thermalCompensated
+      ? `COMPENSATING (${levelState.compTimer.toFixed(1)}s)`
+      : levelState.compCooldown > 0
+        ? `COOLDOWN (${levelState.compCooldown.toFixed(1)}s)`
+        : 'COMPENSATE (C)';
+    drawButton('compensate', 20, 200, 210, 38, compLabel, () => {
+      if (levelState.compCooldown <= 0 && !levelState.thermalCompensated) {
+        levelState.thermalCompensated = true;
+        levelState.compTimer = 4.0;
+        levelState.compCooldown = 6.0;
+        playTone(392, 0.2, 0.08, 'triangle');
+      }
+    });
+  }
 
   // Lock Note / Final Harmonize button
   const btnLabel = levelState.finalTriangulationReady
@@ -2069,9 +2460,29 @@ function renderPlayingScreen(w, h) {
       levelState.temperature > 26 ? 'Warm (Expanded)' : levelState.temperature < 18 ? 'Cool (Contracted)' : 'Neutral';
     ctx.fillStyle =
       levelState.temperature > 26 ? '#ff9f68' : levelState.temperature < 18 ? '#7cc6ff' : CONFIG.palette.textSecondary;
-    ctx.fillText(`Temp: ${Math.round(levelState.temperature)}°C — ${tLabel}`, 34, rowY);
+    ctx.fillText(
+      `Temp: ${Math.round(levelState.temperature)}°C (${tLabel}) • Stage ${levelState.tempStage}/3`,
+      34,
+      rowY
+    );
   }
   ctx.restore();
+
+  if (levelState.currentLevel === 5 && !levelState.isComplete) {
+    const compLabel = levelState.thermalCompensated
+      ? `COMPENSATING (${levelState.compTimer.toFixed(1)}s)`
+      : levelState.compCooldown > 0
+        ? `COOLDOWN (${levelState.compCooldown.toFixed(1)}s)`
+        : 'COMPENSATE (C)';
+    drawButton('compensate', 20, 200, 210, 38, compLabel, () => {
+      if (levelState.compCooldown <= 0 && !levelState.thermalCompensated) {
+        levelState.thermalCompensated = true;
+        levelState.compTimer = 4.0;
+        levelState.compCooldown = 6.0;
+        playTone(392, 0.2, 0.08, 'triangle');
+      }
+    });
+  }
 
   // Tutorial banner
   if (levelState.showTutorial && !levelState.isComplete) {
@@ -2101,9 +2512,29 @@ function renderPlayingScreen(w, h) {
       levelState.temperature > 26 ? 'Warm (Expanded)' : levelState.temperature < 18 ? 'Cool (Contracted)' : 'Neutral';
     ctx.fillStyle =
       levelState.temperature > 26 ? '#ff9f68' : levelState.temperature < 18 ? '#7cc6ff' : CONFIG.palette.textSecondary;
-    ctx.fillText(`Temp: ${Math.round(levelState.temperature)}°C — ${tLabel}`, 34, rowY);
+    ctx.fillText(
+      `Temp: ${Math.round(levelState.temperature)}°C (${tLabel}) • Stage ${levelState.tempStage}/3`,
+      34,
+      rowY
+    );
   }
   ctx.restore();
+
+  if (levelState.currentLevel === 5 && !levelState.isComplete) {
+    const compLabel = levelState.thermalCompensated
+      ? `COMPENSATING (${levelState.compTimer.toFixed(1)}s)`
+      : levelState.compCooldown > 0
+        ? `COOLDOWN (${levelState.compCooldown.toFixed(1)}s)`
+        : 'COMPENSATE (C)';
+    drawButton('compensate', 20, 200, 210, 38, compLabel, () => {
+      if (levelState.compCooldown <= 0 && !levelState.thermalCompensated) {
+        levelState.thermalCompensated = true;
+        levelState.compTimer = 4.0;
+        levelState.compCooldown = 6.0;
+        playTone(392, 0.2, 0.08, 'triangle');
+      }
+    });
+  }
   }
 
   drawButton('mute', w - 250, 20, 110, 38, levelState.isMuted ? 'UNMUTE' : 'MUTE', () => {
