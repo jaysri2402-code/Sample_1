@@ -664,7 +664,15 @@ function handleMouseDown() {
         const st = levelState.strings[i];
         st.vibration = 1.0;
         const t = Math.min(1, Math.max(0, (gameState.mouse.x - (panelX + 24)) / 180));
+        const delta = t - st.tension;
         st.tension = t;
+        // Connected strings coupling: adjacent strings shift by 25% of delta
+        if (i > 0) {
+          levelState.strings[i - 1].tension = Math.min(1, Math.max(0, levelState.strings[i - 1].tension + delta * 0.25));
+        }
+        if (i < 2) {
+          levelState.strings[i + 1].tension = Math.min(1, Math.max(0, levelState.strings[i + 1].tension + delta * 0.25));
+        }
         playTone(160 + st.tension * 320, 0.22, 0.08, 'triangle');
         return;
       }
@@ -900,14 +908,21 @@ function updateCurrentLevel(dt) {
   }
 
   if (levelState.currentLevel === 6) {
-    const st = levelState.strings[levelState.selectedStringIndex];
-    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) {
-      st.tension = Math.min(1, st.tension + 0.45 * dt);
+    const idx = levelState.selectedStringIndex;
+    const st = levelState.strings[idx];
+    let keyDelta = 0;
+    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) keyDelta = 0.45 * dt;
+    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) keyDelta = -0.45 * dt;
+
+    if (keyDelta !== 0) {
+      st.tension = Math.min(1, Math.max(0, st.tension + keyDelta));
       st.vibration = 0.8;
-    }
-    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) {
-      st.tension = Math.max(0, st.tension - 0.45 * dt);
-      st.vibration = 0.8;
+      if (idx > 0) {
+        levelState.strings[idx - 1].tension = Math.min(1, Math.max(0, levelState.strings[idx - 1].tension + keyDelta * 0.25));
+      }
+      if (idx < 2) {
+        levelState.strings[idx + 1].tension = Math.min(1, Math.max(0, levelState.strings[idx + 1].tension + keyDelta * 0.25));
+      }
     }
 
     let stableCount = 0;
@@ -927,11 +942,15 @@ function updateCurrentLevel(dt) {
     }
     levelState.allStringsStable = stableCount === 3;
 
-    // Acoustic feedback: unstable strings cause ring jitter
+    // Acoustic feedback & alignment interruption: unstable strings cause ring jitter and reset hold
     if (unstableCount > 0) {
       const jitter = Math.sin(gameState.time * 18) * unstableCount * 14 * dt;
       levelState.outerAngle = normalizeAngle(levelState.outerAngle + jitter);
       levelState.innerAngle = normalizeAngle(levelState.innerAngle - jitter);
+      if (levelState.completionHoldTime > 0) {
+        levelState.completionHoldTime = 0;
+        playTone(130, 0.16, 0.06, 'sawtooth');
+      }
     }
   }
 
@@ -997,14 +1016,21 @@ function updateCurrentLevel(dt) {
     levelState.completionHoldTime += dt;
     levelState.completionAnimProgress = Math.min(1, levelState.completionHoldTime / 0.65);
     if (levelState.currentLevel === 6) {
-    const st = levelState.strings[levelState.selectedStringIndex];
-    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) {
-      st.tension = Math.min(1, st.tension + 0.45 * dt);
+    const idx = levelState.selectedStringIndex;
+    const st = levelState.strings[idx];
+    let keyDelta = 0;
+    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) keyDelta = 0.45 * dt;
+    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) keyDelta = -0.45 * dt;
+
+    if (keyDelta !== 0) {
+      st.tension = Math.min(1, Math.max(0, st.tension + keyDelta));
       st.vibration = 0.8;
-    }
-    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) {
-      st.tension = Math.max(0, st.tension - 0.45 * dt);
-      st.vibration = 0.8;
+      if (idx > 0) {
+        levelState.strings[idx - 1].tension = Math.min(1, Math.max(0, levelState.strings[idx - 1].tension + keyDelta * 0.25));
+      }
+      if (idx < 2) {
+        levelState.strings[idx + 1].tension = Math.min(1, Math.max(0, levelState.strings[idx + 1].tension + keyDelta * 0.25));
+      }
     }
 
     let stableCount = 0;
@@ -1024,11 +1050,15 @@ function updateCurrentLevel(dt) {
     }
     levelState.allStringsStable = stableCount === 3;
 
-    // Acoustic feedback: unstable strings cause ring jitter
+    // Acoustic feedback & alignment interruption: unstable strings cause ring jitter and reset hold
     if (unstableCount > 0) {
       const jitter = Math.sin(gameState.time * 18) * unstableCount * 14 * dt;
       levelState.outerAngle = normalizeAngle(levelState.outerAngle + jitter);
       levelState.innerAngle = normalizeAngle(levelState.innerAngle - jitter);
+      if (levelState.completionHoldTime > 0) {
+        levelState.completionHoldTime = 0;
+        playTone(130, 0.16, 0.06, 'sawtooth');
+      }
     }
   }
 
@@ -1068,14 +1098,21 @@ function updateCurrentLevel(dt) {
     levelState.completionHoldTime = 0;
     levelState.completionAnimProgress = 0;
     if (levelState.currentLevel === 6) {
-    const st = levelState.strings[levelState.selectedStringIndex];
-    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) {
-      st.tension = Math.min(1, st.tension + 0.45 * dt);
+    const idx = levelState.selectedStringIndex;
+    const st = levelState.strings[idx];
+    let keyDelta = 0;
+    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) keyDelta = 0.45 * dt;
+    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) keyDelta = -0.45 * dt;
+
+    if (keyDelta !== 0) {
+      st.tension = Math.min(1, Math.max(0, st.tension + keyDelta));
       st.vibration = 0.8;
-    }
-    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) {
-      st.tension = Math.max(0, st.tension - 0.45 * dt);
-      st.vibration = 0.8;
+      if (idx > 0) {
+        levelState.strings[idx - 1].tension = Math.min(1, Math.max(0, levelState.strings[idx - 1].tension + keyDelta * 0.25));
+      }
+      if (idx < 2) {
+        levelState.strings[idx + 1].tension = Math.min(1, Math.max(0, levelState.strings[idx + 1].tension + keyDelta * 0.25));
+      }
     }
 
     let stableCount = 0;
@@ -1095,11 +1132,15 @@ function updateCurrentLevel(dt) {
     }
     levelState.allStringsStable = stableCount === 3;
 
-    // Acoustic feedback: unstable strings cause ring jitter
+    // Acoustic feedback & alignment interruption: unstable strings cause ring jitter and reset hold
     if (unstableCount > 0) {
       const jitter = Math.sin(gameState.time * 18) * unstableCount * 14 * dt;
       levelState.outerAngle = normalizeAngle(levelState.outerAngle + jitter);
       levelState.innerAngle = normalizeAngle(levelState.innerAngle - jitter);
+      if (levelState.completionHoldTime > 0) {
+        levelState.completionHoldTime = 0;
+        playTone(130, 0.16, 0.06, 'sawtooth');
+      }
     }
   }
 
@@ -1163,14 +1204,21 @@ function renderStarrySky(w, h) {
   ctx.arc(moonX + moonR * 0.38, moonY - moonR * 0.16, moonR * 0.88, 0, Math.PI * 2);
   ctx.fill();
   if (levelState.currentLevel === 6) {
-    const st = levelState.strings[levelState.selectedStringIndex];
-    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) {
-      st.tension = Math.min(1, st.tension + 0.45 * dt);
+    const idx = levelState.selectedStringIndex;
+    const st = levelState.strings[idx];
+    let keyDelta = 0;
+    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) keyDelta = 0.45 * dt;
+    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) keyDelta = -0.45 * dt;
+
+    if (keyDelta !== 0) {
+      st.tension = Math.min(1, Math.max(0, st.tension + keyDelta));
       st.vibration = 0.8;
-    }
-    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) {
-      st.tension = Math.max(0, st.tension - 0.45 * dt);
-      st.vibration = 0.8;
+      if (idx > 0) {
+        levelState.strings[idx - 1].tension = Math.min(1, Math.max(0, levelState.strings[idx - 1].tension + keyDelta * 0.25));
+      }
+      if (idx < 2) {
+        levelState.strings[idx + 1].tension = Math.min(1, Math.max(0, levelState.strings[idx + 1].tension + keyDelta * 0.25));
+      }
     }
 
     let stableCount = 0;
@@ -1190,11 +1238,15 @@ function renderStarrySky(w, h) {
     }
     levelState.allStringsStable = stableCount === 3;
 
-    // Acoustic feedback: unstable strings cause ring jitter
+    // Acoustic feedback & alignment interruption: unstable strings cause ring jitter and reset hold
     if (unstableCount > 0) {
       const jitter = Math.sin(gameState.time * 18) * unstableCount * 14 * dt;
       levelState.outerAngle = normalizeAngle(levelState.outerAngle + jitter);
       levelState.innerAngle = normalizeAngle(levelState.innerAngle - jitter);
+      if (levelState.completionHoldTime > 0) {
+        levelState.completionHoldTime = 0;
+        playTone(130, 0.16, 0.06, 'sawtooth');
+      }
     }
   }
 
@@ -1340,14 +1392,21 @@ function renderAstrolabe(cx, cy, radius, rotationSpeed) {
   ctx.lineTo(0, radius * 0.68);
   ctx.stroke();
   if (levelState.currentLevel === 6) {
-    const st = levelState.strings[levelState.selectedStringIndex];
-    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) {
-      st.tension = Math.min(1, st.tension + 0.45 * dt);
+    const idx = levelState.selectedStringIndex;
+    const st = levelState.strings[idx];
+    let keyDelta = 0;
+    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) keyDelta = 0.45 * dt;
+    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) keyDelta = -0.45 * dt;
+
+    if (keyDelta !== 0) {
+      st.tension = Math.min(1, Math.max(0, st.tension + keyDelta));
       st.vibration = 0.8;
-    }
-    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) {
-      st.tension = Math.max(0, st.tension - 0.45 * dt);
-      st.vibration = 0.8;
+      if (idx > 0) {
+        levelState.strings[idx - 1].tension = Math.min(1, Math.max(0, levelState.strings[idx - 1].tension + keyDelta * 0.25));
+      }
+      if (idx < 2) {
+        levelState.strings[idx + 1].tension = Math.min(1, Math.max(0, levelState.strings[idx + 1].tension + keyDelta * 0.25));
+      }
     }
 
     let stableCount = 0;
@@ -1367,11 +1426,15 @@ function renderAstrolabe(cx, cy, radius, rotationSpeed) {
     }
     levelState.allStringsStable = stableCount === 3;
 
-    // Acoustic feedback: unstable strings cause ring jitter
+    // Acoustic feedback & alignment interruption: unstable strings cause ring jitter and reset hold
     if (unstableCount > 0) {
       const jitter = Math.sin(gameState.time * 18) * unstableCount * 14 * dt;
       levelState.outerAngle = normalizeAngle(levelState.outerAngle + jitter);
       levelState.innerAngle = normalizeAngle(levelState.innerAngle - jitter);
+      if (levelState.completionHoldTime > 0) {
+        levelState.completionHoldTime = 0;
+        playTone(130, 0.16, 0.06, 'sawtooth');
+      }
     }
   }
 
@@ -1412,14 +1475,21 @@ function renderAstrolabe(cx, cy, radius, rotationSpeed) {
   ctx.fill();
 
   if (levelState.currentLevel === 6) {
-    const st = levelState.strings[levelState.selectedStringIndex];
-    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) {
-      st.tension = Math.min(1, st.tension + 0.45 * dt);
+    const idx = levelState.selectedStringIndex;
+    const st = levelState.strings[idx];
+    let keyDelta = 0;
+    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) keyDelta = 0.45 * dt;
+    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) keyDelta = -0.45 * dt;
+
+    if (keyDelta !== 0) {
+      st.tension = Math.min(1, Math.max(0, st.tension + keyDelta));
       st.vibration = 0.8;
-    }
-    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) {
-      st.tension = Math.max(0, st.tension - 0.45 * dt);
-      st.vibration = 0.8;
+      if (idx > 0) {
+        levelState.strings[idx - 1].tension = Math.min(1, Math.max(0, levelState.strings[idx - 1].tension + keyDelta * 0.25));
+      }
+      if (idx < 2) {
+        levelState.strings[idx + 1].tension = Math.min(1, Math.max(0, levelState.strings[idx + 1].tension + keyDelta * 0.25));
+      }
     }
 
     let stableCount = 0;
@@ -1439,11 +1509,15 @@ function renderAstrolabe(cx, cy, radius, rotationSpeed) {
     }
     levelState.allStringsStable = stableCount === 3;
 
-    // Acoustic feedback: unstable strings cause ring jitter
+    // Acoustic feedback & alignment interruption: unstable strings cause ring jitter and reset hold
     if (unstableCount > 0) {
       const jitter = Math.sin(gameState.time * 18) * unstableCount * 14 * dt;
       levelState.outerAngle = normalizeAngle(levelState.outerAngle + jitter);
       levelState.innerAngle = normalizeAngle(levelState.innerAngle - jitter);
+      if (levelState.completionHoldTime > 0) {
+        levelState.completionHoldTime = 0;
+        playTone(130, 0.16, 0.06, 'sawtooth');
+      }
     }
   }
 
@@ -1516,14 +1590,21 @@ function renderAcousticLute(x, y, scale) {
   }
 
   if (levelState.currentLevel === 6) {
-    const st = levelState.strings[levelState.selectedStringIndex];
-    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) {
-      st.tension = Math.min(1, st.tension + 0.45 * dt);
+    const idx = levelState.selectedStringIndex;
+    const st = levelState.strings[idx];
+    let keyDelta = 0;
+    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) keyDelta = 0.45 * dt;
+    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) keyDelta = -0.45 * dt;
+
+    if (keyDelta !== 0) {
+      st.tension = Math.min(1, Math.max(0, st.tension + keyDelta));
       st.vibration = 0.8;
-    }
-    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) {
-      st.tension = Math.max(0, st.tension - 0.45 * dt);
-      st.vibration = 0.8;
+      if (idx > 0) {
+        levelState.strings[idx - 1].tension = Math.min(1, Math.max(0, levelState.strings[idx - 1].tension + keyDelta * 0.25));
+      }
+      if (idx < 2) {
+        levelState.strings[idx + 1].tension = Math.min(1, Math.max(0, levelState.strings[idx + 1].tension + keyDelta * 0.25));
+      }
     }
 
     let stableCount = 0;
@@ -1543,11 +1624,15 @@ function renderAcousticLute(x, y, scale) {
     }
     levelState.allStringsStable = stableCount === 3;
 
-    // Acoustic feedback: unstable strings cause ring jitter
+    // Acoustic feedback & alignment interruption: unstable strings cause ring jitter and reset hold
     if (unstableCount > 0) {
       const jitter = Math.sin(gameState.time * 18) * unstableCount * 14 * dt;
       levelState.outerAngle = normalizeAngle(levelState.outerAngle + jitter);
       levelState.innerAngle = normalizeAngle(levelState.innerAngle - jitter);
+      if (levelState.completionHoldTime > 0) {
+        levelState.completionHoldTime = 0;
+        playTone(130, 0.16, 0.06, 'sawtooth');
+      }
     }
   }
 
@@ -1665,14 +1750,21 @@ function drawButton(id, x, y, w, h, label, onClick) {
   ctx.textBaseline = 'middle';
   ctx.fillText(label, x + w / 2, y + h / 2 + 1);
   if (levelState.currentLevel === 6) {
-    const st = levelState.strings[levelState.selectedStringIndex];
-    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) {
-      st.tension = Math.min(1, st.tension + 0.45 * dt);
+    const idx = levelState.selectedStringIndex;
+    const st = levelState.strings[idx];
+    let keyDelta = 0;
+    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) keyDelta = 0.45 * dt;
+    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) keyDelta = -0.45 * dt;
+
+    if (keyDelta !== 0) {
+      st.tension = Math.min(1, Math.max(0, st.tension + keyDelta));
       st.vibration = 0.8;
-    }
-    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) {
-      st.tension = Math.max(0, st.tension - 0.45 * dt);
-      st.vibration = 0.8;
+      if (idx > 0) {
+        levelState.strings[idx - 1].tension = Math.min(1, Math.max(0, levelState.strings[idx - 1].tension + keyDelta * 0.25));
+      }
+      if (idx < 2) {
+        levelState.strings[idx + 1].tension = Math.min(1, Math.max(0, levelState.strings[idx + 1].tension + keyDelta * 0.25));
+      }
     }
 
     let stableCount = 0;
@@ -1692,11 +1784,15 @@ function drawButton(id, x, y, w, h, label, onClick) {
     }
     levelState.allStringsStable = stableCount === 3;
 
-    // Acoustic feedback: unstable strings cause ring jitter
+    // Acoustic feedback & alignment interruption: unstable strings cause ring jitter and reset hold
     if (unstableCount > 0) {
       const jitter = Math.sin(gameState.time * 18) * unstableCount * 14 * dt;
       levelState.outerAngle = normalizeAngle(levelState.outerAngle + jitter);
       levelState.innerAngle = normalizeAngle(levelState.innerAngle - jitter);
+      if (levelState.completionHoldTime > 0) {
+        levelState.completionHoldTime = 0;
+        playTone(130, 0.16, 0.06, 'sawtooth');
+      }
     }
   }
 
@@ -1754,14 +1850,21 @@ function renderTitleScreen(w, h) {
   ctx.fillStyle = CONFIG.palette.textSecondary;
   ctx.fillText(CONFIG.subtitle, w * 0.5, h * 0.5);
   if (levelState.currentLevel === 6) {
-    const st = levelState.strings[levelState.selectedStringIndex];
-    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) {
-      st.tension = Math.min(1, st.tension + 0.45 * dt);
+    const idx = levelState.selectedStringIndex;
+    const st = levelState.strings[idx];
+    let keyDelta = 0;
+    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) keyDelta = 0.45 * dt;
+    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) keyDelta = -0.45 * dt;
+
+    if (keyDelta !== 0) {
+      st.tension = Math.min(1, Math.max(0, st.tension + keyDelta));
       st.vibration = 0.8;
-    }
-    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) {
-      st.tension = Math.max(0, st.tension - 0.45 * dt);
-      st.vibration = 0.8;
+      if (idx > 0) {
+        levelState.strings[idx - 1].tension = Math.min(1, Math.max(0, levelState.strings[idx - 1].tension + keyDelta * 0.25));
+      }
+      if (idx < 2) {
+        levelState.strings[idx + 1].tension = Math.min(1, Math.max(0, levelState.strings[idx + 1].tension + keyDelta * 0.25));
+      }
     }
 
     let stableCount = 0;
@@ -1781,11 +1884,15 @@ function renderTitleScreen(w, h) {
     }
     levelState.allStringsStable = stableCount === 3;
 
-    // Acoustic feedback: unstable strings cause ring jitter
+    // Acoustic feedback & alignment interruption: unstable strings cause ring jitter and reset hold
     if (unstableCount > 0) {
       const jitter = Math.sin(gameState.time * 18) * unstableCount * 14 * dt;
       levelState.outerAngle = normalizeAngle(levelState.outerAngle + jitter);
       levelState.innerAngle = normalizeAngle(levelState.innerAngle - jitter);
+      if (levelState.completionHoldTime > 0) {
+        levelState.completionHoldTime = 0;
+        playTone(130, 0.16, 0.06, 'sawtooth');
+      }
     }
   }
 
@@ -1911,14 +2018,21 @@ function renderInstructionsScreen(w, h) {
     ctx.fillText(line, w * 0.5, panelY + 108 + index * 34);
   });
   if (levelState.currentLevel === 6) {
-    const st = levelState.strings[levelState.selectedStringIndex];
-    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) {
-      st.tension = Math.min(1, st.tension + 0.45 * dt);
+    const idx = levelState.selectedStringIndex;
+    const st = levelState.strings[idx];
+    let keyDelta = 0;
+    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) keyDelta = 0.45 * dt;
+    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) keyDelta = -0.45 * dt;
+
+    if (keyDelta !== 0) {
+      st.tension = Math.min(1, Math.max(0, st.tension + keyDelta));
       st.vibration = 0.8;
-    }
-    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) {
-      st.tension = Math.max(0, st.tension - 0.45 * dt);
-      st.vibration = 0.8;
+      if (idx > 0) {
+        levelState.strings[idx - 1].tension = Math.min(1, Math.max(0, levelState.strings[idx - 1].tension + keyDelta * 0.25));
+      }
+      if (idx < 2) {
+        levelState.strings[idx + 1].tension = Math.min(1, Math.max(0, levelState.strings[idx + 1].tension + keyDelta * 0.25));
+      }
     }
 
     let stableCount = 0;
@@ -1938,11 +2052,15 @@ function renderInstructionsScreen(w, h) {
     }
     levelState.allStringsStable = stableCount === 3;
 
-    // Acoustic feedback: unstable strings cause ring jitter
+    // Acoustic feedback & alignment interruption: unstable strings cause ring jitter and reset hold
     if (unstableCount > 0) {
       const jitter = Math.sin(gameState.time * 18) * unstableCount * 14 * dt;
       levelState.outerAngle = normalizeAngle(levelState.outerAngle + jitter);
       levelState.innerAngle = normalizeAngle(levelState.innerAngle - jitter);
+      if (levelState.completionHoldTime > 0) {
+        levelState.completionHoldTime = 0;
+        playTone(130, 0.16, 0.06, 'sawtooth');
+      }
     }
   }
 
@@ -2022,14 +2140,21 @@ function renderTargetStar(cx, cy, radius, targetDeg, isAligned, label) {
   ctx.textAlign = 'center';
   ctx.fillText(label, sx, sy - 16);
   if (levelState.currentLevel === 6) {
-    const st = levelState.strings[levelState.selectedStringIndex];
-    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) {
-      st.tension = Math.min(1, st.tension + 0.45 * dt);
+    const idx = levelState.selectedStringIndex;
+    const st = levelState.strings[idx];
+    let keyDelta = 0;
+    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) keyDelta = 0.45 * dt;
+    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) keyDelta = -0.45 * dt;
+
+    if (keyDelta !== 0) {
+      st.tension = Math.min(1, Math.max(0, st.tension + keyDelta));
       st.vibration = 0.8;
-    }
-    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) {
-      st.tension = Math.max(0, st.tension - 0.45 * dt);
-      st.vibration = 0.8;
+      if (idx > 0) {
+        levelState.strings[idx - 1].tension = Math.min(1, Math.max(0, levelState.strings[idx - 1].tension + keyDelta * 0.25));
+      }
+      if (idx < 2) {
+        levelState.strings[idx + 1].tension = Math.min(1, Math.max(0, levelState.strings[idx + 1].tension + keyDelta * 0.25));
+      }
     }
 
     let stableCount = 0;
@@ -2049,11 +2174,15 @@ function renderTargetStar(cx, cy, radius, targetDeg, isAligned, label) {
     }
     levelState.allStringsStable = stableCount === 3;
 
-    // Acoustic feedback: unstable strings cause ring jitter
+    // Acoustic feedback & alignment interruption: unstable strings cause ring jitter and reset hold
     if (unstableCount > 0) {
       const jitter = Math.sin(gameState.time * 18) * unstableCount * 14 * dt;
       levelState.outerAngle = normalizeAngle(levelState.outerAngle + jitter);
       levelState.innerAngle = normalizeAngle(levelState.innerAngle - jitter);
+      if (levelState.completionHoldTime > 0) {
+        levelState.completionHoldTime = 0;
+        playTone(130, 0.16, 0.06, 'sawtooth');
+      }
     }
   }
 
@@ -2131,14 +2260,21 @@ function renderInteractiveRing(cx, cy, radius, angleDeg, isAligned, isActive) {
   ctx.stroke();
 
   if (levelState.currentLevel === 6) {
-    const st = levelState.strings[levelState.selectedStringIndex];
-    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) {
-      st.tension = Math.min(1, st.tension + 0.45 * dt);
+    const idx = levelState.selectedStringIndex;
+    const st = levelState.strings[idx];
+    let keyDelta = 0;
+    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) keyDelta = 0.45 * dt;
+    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) keyDelta = -0.45 * dt;
+
+    if (keyDelta !== 0) {
+      st.tension = Math.min(1, Math.max(0, st.tension + keyDelta));
       st.vibration = 0.8;
-    }
-    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) {
-      st.tension = Math.max(0, st.tension - 0.45 * dt);
-      st.vibration = 0.8;
+      if (idx > 0) {
+        levelState.strings[idx - 1].tension = Math.min(1, Math.max(0, levelState.strings[idx - 1].tension + keyDelta * 0.25));
+      }
+      if (idx < 2) {
+        levelState.strings[idx + 1].tension = Math.min(1, Math.max(0, levelState.strings[idx + 1].tension + keyDelta * 0.25));
+      }
     }
 
     let stableCount = 0;
@@ -2158,11 +2294,15 @@ function renderInteractiveRing(cx, cy, radius, angleDeg, isAligned, isActive) {
     }
     levelState.allStringsStable = stableCount === 3;
 
-    // Acoustic feedback: unstable strings cause ring jitter
+    // Acoustic feedback & alignment interruption: unstable strings cause ring jitter and reset hold
     if (unstableCount > 0) {
       const jitter = Math.sin(gameState.time * 18) * unstableCount * 14 * dt;
       levelState.outerAngle = normalizeAngle(levelState.outerAngle + jitter);
       levelState.innerAngle = normalizeAngle(levelState.innerAngle - jitter);
+      if (levelState.completionHoldTime > 0) {
+        levelState.completionHoldTime = 0;
+        playTone(130, 0.16, 0.06, 'sawtooth');
+      }
     }
   }
 
@@ -2264,14 +2404,21 @@ function renderAstrolabePuzzle(w, h) {
       ctx.fillText('COLLISION! -1 ATTEMPT', cx, cy - outerRadius - 46);
     }
     if (levelState.currentLevel === 6) {
-    const st = levelState.strings[levelState.selectedStringIndex];
-    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) {
-      st.tension = Math.min(1, st.tension + 0.45 * dt);
+    const idx = levelState.selectedStringIndex;
+    const st = levelState.strings[idx];
+    let keyDelta = 0;
+    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) keyDelta = 0.45 * dt;
+    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) keyDelta = -0.45 * dt;
+
+    if (keyDelta !== 0) {
+      st.tension = Math.min(1, Math.max(0, st.tension + keyDelta));
       st.vibration = 0.8;
-    }
-    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) {
-      st.tension = Math.max(0, st.tension - 0.45 * dt);
-      st.vibration = 0.8;
+      if (idx > 0) {
+        levelState.strings[idx - 1].tension = Math.min(1, Math.max(0, levelState.strings[idx - 1].tension + keyDelta * 0.25));
+      }
+      if (idx < 2) {
+        levelState.strings[idx + 1].tension = Math.min(1, Math.max(0, levelState.strings[idx + 1].tension + keyDelta * 0.25));
+      }
     }
 
     let stableCount = 0;
@@ -2291,11 +2438,15 @@ function renderAstrolabePuzzle(w, h) {
     }
     levelState.allStringsStable = stableCount === 3;
 
-    // Acoustic feedback: unstable strings cause ring jitter
+    // Acoustic feedback & alignment interruption: unstable strings cause ring jitter and reset hold
     if (unstableCount > 0) {
       const jitter = Math.sin(gameState.time * 18) * unstableCount * 14 * dt;
       levelState.outerAngle = normalizeAngle(levelState.outerAngle + jitter);
       levelState.innerAngle = normalizeAngle(levelState.innerAngle - jitter);
+      if (levelState.completionHoldTime > 0) {
+        levelState.completionHoldTime = 0;
+        playTone(130, 0.16, 0.06, 'sawtooth');
+      }
     }
   }
 
@@ -2350,14 +2501,21 @@ function renderAstrolabePuzzle(w, h) {
   ctx.lineTo(0, outerRadius * 0.35);
   ctx.stroke();
   if (levelState.currentLevel === 6) {
-    const st = levelState.strings[levelState.selectedStringIndex];
-    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) {
-      st.tension = Math.min(1, st.tension + 0.45 * dt);
+    const idx = levelState.selectedStringIndex;
+    const st = levelState.strings[idx];
+    let keyDelta = 0;
+    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) keyDelta = 0.45 * dt;
+    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) keyDelta = -0.45 * dt;
+
+    if (keyDelta !== 0) {
+      st.tension = Math.min(1, Math.max(0, st.tension + keyDelta));
       st.vibration = 0.8;
-    }
-    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) {
-      st.tension = Math.max(0, st.tension - 0.45 * dt);
-      st.vibration = 0.8;
+      if (idx > 0) {
+        levelState.strings[idx - 1].tension = Math.min(1, Math.max(0, levelState.strings[idx - 1].tension + keyDelta * 0.25));
+      }
+      if (idx < 2) {
+        levelState.strings[idx + 1].tension = Math.min(1, Math.max(0, levelState.strings[idx + 1].tension + keyDelta * 0.25));
+      }
     }
 
     let stableCount = 0;
@@ -2377,11 +2535,15 @@ function renderAstrolabePuzzle(w, h) {
     }
     levelState.allStringsStable = stableCount === 3;
 
-    // Acoustic feedback: unstable strings cause ring jitter
+    // Acoustic feedback & alignment interruption: unstable strings cause ring jitter and reset hold
     if (unstableCount > 0) {
       const jitter = Math.sin(gameState.time * 18) * unstableCount * 14 * dt;
       levelState.outerAngle = normalizeAngle(levelState.outerAngle + jitter);
       levelState.innerAngle = normalizeAngle(levelState.innerAngle - jitter);
+      if (levelState.completionHoldTime > 0) {
+        levelState.completionHoldTime = 0;
+        playTone(130, 0.16, 0.06, 'sawtooth');
+      }
     }
   }
 
@@ -2501,14 +2663,21 @@ function renderAstrolabePuzzle(w, h) {
         ctx.stroke();
       }
       if (levelState.currentLevel === 6) {
-    const st = levelState.strings[levelState.selectedStringIndex];
-    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) {
-      st.tension = Math.min(1, st.tension + 0.45 * dt);
+    const idx = levelState.selectedStringIndex;
+    const st = levelState.strings[idx];
+    let keyDelta = 0;
+    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) keyDelta = 0.45 * dt;
+    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) keyDelta = -0.45 * dt;
+
+    if (keyDelta !== 0) {
+      st.tension = Math.min(1, Math.max(0, st.tension + keyDelta));
       st.vibration = 0.8;
-    }
-    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) {
-      st.tension = Math.max(0, st.tension - 0.45 * dt);
-      st.vibration = 0.8;
+      if (idx > 0) {
+        levelState.strings[idx - 1].tension = Math.min(1, Math.max(0, levelState.strings[idx - 1].tension + keyDelta * 0.25));
+      }
+      if (idx < 2) {
+        levelState.strings[idx + 1].tension = Math.min(1, Math.max(0, levelState.strings[idx + 1].tension + keyDelta * 0.25));
+      }
     }
 
     let stableCount = 0;
@@ -2528,11 +2697,15 @@ function renderAstrolabePuzzle(w, h) {
     }
     levelState.allStringsStable = stableCount === 3;
 
-    // Acoustic feedback: unstable strings cause ring jitter
+    // Acoustic feedback & alignment interruption: unstable strings cause ring jitter and reset hold
     if (unstableCount > 0) {
       const jitter = Math.sin(gameState.time * 18) * unstableCount * 14 * dt;
       levelState.outerAngle = normalizeAngle(levelState.outerAngle + jitter);
       levelState.innerAngle = normalizeAngle(levelState.innerAngle - jitter);
+      if (levelState.completionHoldTime > 0) {
+        levelState.completionHoldTime = 0;
+        playTone(130, 0.16, 0.06, 'sawtooth');
+      }
     }
   }
 
@@ -2594,14 +2767,21 @@ function renderAstrolabePuzzle(w, h) {
         ctx.stroke();
       }
       if (levelState.currentLevel === 6) {
-    const st = levelState.strings[levelState.selectedStringIndex];
-    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) {
-      st.tension = Math.min(1, st.tension + 0.45 * dt);
+    const idx = levelState.selectedStringIndex;
+    const st = levelState.strings[idx];
+    let keyDelta = 0;
+    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) keyDelta = 0.45 * dt;
+    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) keyDelta = -0.45 * dt;
+
+    if (keyDelta !== 0) {
+      st.tension = Math.min(1, Math.max(0, st.tension + keyDelta));
       st.vibration = 0.8;
-    }
-    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) {
-      st.tension = Math.max(0, st.tension - 0.45 * dt);
-      st.vibration = 0.8;
+      if (idx > 0) {
+        levelState.strings[idx - 1].tension = Math.min(1, Math.max(0, levelState.strings[idx - 1].tension + keyDelta * 0.25));
+      }
+      if (idx < 2) {
+        levelState.strings[idx + 1].tension = Math.min(1, Math.max(0, levelState.strings[idx + 1].tension + keyDelta * 0.25));
+      }
     }
 
     let stableCount = 0;
@@ -2621,11 +2801,15 @@ function renderAstrolabePuzzle(w, h) {
     }
     levelState.allStringsStable = stableCount === 3;
 
-    // Acoustic feedback: unstable strings cause ring jitter
+    // Acoustic feedback & alignment interruption: unstable strings cause ring jitter and reset hold
     if (unstableCount > 0) {
       const jitter = Math.sin(gameState.time * 18) * unstableCount * 14 * dt;
       levelState.outerAngle = normalizeAngle(levelState.outerAngle + jitter);
       levelState.innerAngle = normalizeAngle(levelState.innerAngle - jitter);
+      if (levelState.completionHoldTime > 0) {
+        levelState.completionHoldTime = 0;
+        playTone(130, 0.16, 0.06, 'sawtooth');
+      }
     }
   }
 
@@ -2668,14 +2852,21 @@ function renderAstrolabePuzzle(w, h) {
   ctx.arc(cx, cy, 6, 0, Math.PI * 2);
   ctx.fill();
   if (levelState.currentLevel === 6) {
-    const st = levelState.strings[levelState.selectedStringIndex];
-    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) {
-      st.tension = Math.min(1, st.tension + 0.45 * dt);
+    const idx = levelState.selectedStringIndex;
+    const st = levelState.strings[idx];
+    let keyDelta = 0;
+    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) keyDelta = 0.45 * dt;
+    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) keyDelta = -0.45 * dt;
+
+    if (keyDelta !== 0) {
+      st.tension = Math.min(1, Math.max(0, st.tension + keyDelta));
       st.vibration = 0.8;
-    }
-    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) {
-      st.tension = Math.max(0, st.tension - 0.45 * dt);
-      st.vibration = 0.8;
+      if (idx > 0) {
+        levelState.strings[idx - 1].tension = Math.min(1, Math.max(0, levelState.strings[idx - 1].tension + keyDelta * 0.25));
+      }
+      if (idx < 2) {
+        levelState.strings[idx + 1].tension = Math.min(1, Math.max(0, levelState.strings[idx + 1].tension + keyDelta * 0.25));
+      }
     }
 
     let stableCount = 0;
@@ -2695,11 +2886,15 @@ function renderAstrolabePuzzle(w, h) {
     }
     levelState.allStringsStable = stableCount === 3;
 
-    // Acoustic feedback: unstable strings cause ring jitter
+    // Acoustic feedback & alignment interruption: unstable strings cause ring jitter and reset hold
     if (unstableCount > 0) {
       const jitter = Math.sin(gameState.time * 18) * unstableCount * 14 * dt;
       levelState.outerAngle = normalizeAngle(levelState.outerAngle + jitter);
       levelState.innerAngle = normalizeAngle(levelState.innerAngle - jitter);
+      if (levelState.completionHoldTime > 0) {
+        levelState.completionHoldTime = 0;
+        playTone(130, 0.16, 0.06, 'sawtooth');
+      }
     }
   }
 
@@ -2772,14 +2967,21 @@ function renderLevelCompleteScreen(w, h) {
       : `Outer: ${Math.round(levelState.outerAngle)}°  |  Mid: ${Math.round(levelState.middleAngle)}°  |  Inner: ${Math.round(levelState.innerAngle)}°`;
   ctx.fillText(anglesText, w * 0.5, panelY + 146);
   if (levelState.currentLevel === 6) {
-    const st = levelState.strings[levelState.selectedStringIndex];
-    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) {
-      st.tension = Math.min(1, st.tension + 0.45 * dt);
+    const idx = levelState.selectedStringIndex;
+    const st = levelState.strings[idx];
+    let keyDelta = 0;
+    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) keyDelta = 0.45 * dt;
+    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) keyDelta = -0.45 * dt;
+
+    if (keyDelta !== 0) {
+      st.tension = Math.min(1, Math.max(0, st.tension + keyDelta));
       st.vibration = 0.8;
-    }
-    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) {
-      st.tension = Math.max(0, st.tension - 0.45 * dt);
-      st.vibration = 0.8;
+      if (idx > 0) {
+        levelState.strings[idx - 1].tension = Math.min(1, Math.max(0, levelState.strings[idx - 1].tension + keyDelta * 0.25));
+      }
+      if (idx < 2) {
+        levelState.strings[idx + 1].tension = Math.min(1, Math.max(0, levelState.strings[idx + 1].tension + keyDelta * 0.25));
+      }
     }
 
     let stableCount = 0;
@@ -2799,11 +3001,15 @@ function renderLevelCompleteScreen(w, h) {
     }
     levelState.allStringsStable = stableCount === 3;
 
-    // Acoustic feedback: unstable strings cause ring jitter
+    // Acoustic feedback & alignment interruption: unstable strings cause ring jitter and reset hold
     if (unstableCount > 0) {
       const jitter = Math.sin(gameState.time * 18) * unstableCount * 14 * dt;
       levelState.outerAngle = normalizeAngle(levelState.outerAngle + jitter);
       levelState.innerAngle = normalizeAngle(levelState.innerAngle - jitter);
+      if (levelState.completionHoldTime > 0) {
+        levelState.completionHoldTime = 0;
+        playTone(130, 0.16, 0.06, 'sawtooth');
+      }
     }
   }
 
@@ -2920,14 +3126,21 @@ function renderLevel3(w, h) {
     ctx.textAlign = 'center';
     ctx.fillText(star.label, star.x, star.y - 16);
     if (levelState.currentLevel === 6) {
-    const st = levelState.strings[levelState.selectedStringIndex];
-    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) {
-      st.tension = Math.min(1, st.tension + 0.45 * dt);
+    const idx = levelState.selectedStringIndex;
+    const st = levelState.strings[idx];
+    let keyDelta = 0;
+    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) keyDelta = 0.45 * dt;
+    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) keyDelta = -0.45 * dt;
+
+    if (keyDelta !== 0) {
+      st.tension = Math.min(1, Math.max(0, st.tension + keyDelta));
       st.vibration = 0.8;
-    }
-    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) {
-      st.tension = Math.max(0, st.tension - 0.45 * dt);
-      st.vibration = 0.8;
+      if (idx > 0) {
+        levelState.strings[idx - 1].tension = Math.min(1, Math.max(0, levelState.strings[idx - 1].tension + keyDelta * 0.25));
+      }
+      if (idx < 2) {
+        levelState.strings[idx + 1].tension = Math.min(1, Math.max(0, levelState.strings[idx + 1].tension + keyDelta * 0.25));
+      }
     }
 
     let stableCount = 0;
@@ -2947,11 +3160,15 @@ function renderLevel3(w, h) {
     }
     levelState.allStringsStable = stableCount === 3;
 
-    // Acoustic feedback: unstable strings cause ring jitter
+    // Acoustic feedback & alignment interruption: unstable strings cause ring jitter and reset hold
     if (unstableCount > 0) {
       const jitter = Math.sin(gameState.time * 18) * unstableCount * 14 * dt;
       levelState.outerAngle = normalizeAngle(levelState.outerAngle + jitter);
       levelState.innerAngle = normalizeAngle(levelState.innerAngle - jitter);
+      if (levelState.completionHoldTime > 0) {
+        levelState.completionHoldTime = 0;
+        playTone(130, 0.16, 0.06, 'sawtooth');
+      }
     }
   }
 
@@ -3073,14 +3290,21 @@ function renderLevel3(w, h) {
     ctx.fill();
   });
   if (levelState.currentLevel === 6) {
-    const st = levelState.strings[levelState.selectedStringIndex];
-    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) {
-      st.tension = Math.min(1, st.tension + 0.45 * dt);
+    const idx = levelState.selectedStringIndex;
+    const st = levelState.strings[idx];
+    let keyDelta = 0;
+    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) keyDelta = 0.45 * dt;
+    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) keyDelta = -0.45 * dt;
+
+    if (keyDelta !== 0) {
+      st.tension = Math.min(1, Math.max(0, st.tension + keyDelta));
       st.vibration = 0.8;
-    }
-    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) {
-      st.tension = Math.max(0, st.tension - 0.45 * dt);
-      st.vibration = 0.8;
+      if (idx > 0) {
+        levelState.strings[idx - 1].tension = Math.min(1, Math.max(0, levelState.strings[idx - 1].tension + keyDelta * 0.25));
+      }
+      if (idx < 2) {
+        levelState.strings[idx + 1].tension = Math.min(1, Math.max(0, levelState.strings[idx + 1].tension + keyDelta * 0.25));
+      }
     }
 
     let stableCount = 0;
@@ -3100,11 +3324,15 @@ function renderLevel3(w, h) {
     }
     levelState.allStringsStable = stableCount === 3;
 
-    // Acoustic feedback: unstable strings cause ring jitter
+    // Acoustic feedback & alignment interruption: unstable strings cause ring jitter and reset hold
     if (unstableCount > 0) {
       const jitter = Math.sin(gameState.time * 18) * unstableCount * 14 * dt;
       levelState.outerAngle = normalizeAngle(levelState.outerAngle + jitter);
       levelState.innerAngle = normalizeAngle(levelState.innerAngle - jitter);
+      if (levelState.completionHoldTime > 0) {
+        levelState.completionHoldTime = 0;
+        playTone(130, 0.16, 0.06, 'sawtooth');
+      }
     }
   }
 
@@ -3156,14 +3384,21 @@ function renderPlayingScreen(w, h) {
 
   // Level 5: Visual temperature effects & incoming thermal shift warning
   if (levelState.currentLevel === 6) {
-    const st = levelState.strings[levelState.selectedStringIndex];
-    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) {
-      st.tension = Math.min(1, st.tension + 0.45 * dt);
+    const idx = levelState.selectedStringIndex;
+    const st = levelState.strings[idx];
+    let keyDelta = 0;
+    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) keyDelta = 0.45 * dt;
+    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) keyDelta = -0.45 * dt;
+
+    if (keyDelta !== 0) {
+      st.tension = Math.min(1, Math.max(0, st.tension + keyDelta));
       st.vibration = 0.8;
-    }
-    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) {
-      st.tension = Math.max(0, st.tension - 0.45 * dt);
-      st.vibration = 0.8;
+      if (idx > 0) {
+        levelState.strings[idx - 1].tension = Math.min(1, Math.max(0, levelState.strings[idx - 1].tension + keyDelta * 0.25));
+      }
+      if (idx < 2) {
+        levelState.strings[idx + 1].tension = Math.min(1, Math.max(0, levelState.strings[idx + 1].tension + keyDelta * 0.25));
+      }
     }
 
     let stableCount = 0;
@@ -3183,11 +3418,15 @@ function renderPlayingScreen(w, h) {
     }
     levelState.allStringsStable = stableCount === 3;
 
-    // Acoustic feedback: unstable strings cause ring jitter
+    // Acoustic feedback & alignment interruption: unstable strings cause ring jitter and reset hold
     if (unstableCount > 0) {
       const jitter = Math.sin(gameState.time * 18) * unstableCount * 14 * dt;
       levelState.outerAngle = normalizeAngle(levelState.outerAngle + jitter);
       levelState.innerAngle = normalizeAngle(levelState.innerAngle - jitter);
+      if (levelState.completionHoldTime > 0) {
+        levelState.completionHoldTime = 0;
+        playTone(130, 0.16, 0.06, 'sawtooth');
+      }
     }
   }
 
@@ -3279,14 +3518,21 @@ function renderPlayingScreen(w, h) {
     rowY
   );
   if (levelState.currentLevel === 6) {
-    const st = levelState.strings[levelState.selectedStringIndex];
-    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) {
-      st.tension = Math.min(1, st.tension + 0.45 * dt);
+    const idx = levelState.selectedStringIndex;
+    const st = levelState.strings[idx];
+    let keyDelta = 0;
+    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) keyDelta = 0.45 * dt;
+    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) keyDelta = -0.45 * dt;
+
+    if (keyDelta !== 0) {
+      st.tension = Math.min(1, Math.max(0, st.tension + keyDelta));
       st.vibration = 0.8;
-    }
-    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) {
-      st.tension = Math.max(0, st.tension - 0.45 * dt);
-      st.vibration = 0.8;
+      if (idx > 0) {
+        levelState.strings[idx - 1].tension = Math.min(1, Math.max(0, levelState.strings[idx - 1].tension + keyDelta * 0.25));
+      }
+      if (idx < 2) {
+        levelState.strings[idx + 1].tension = Math.min(1, Math.max(0, levelState.strings[idx + 1].tension + keyDelta * 0.25));
+      }
     }
 
     let stableCount = 0;
@@ -3306,11 +3552,15 @@ function renderPlayingScreen(w, h) {
     }
     levelState.allStringsStable = stableCount === 3;
 
-    // Acoustic feedback: unstable strings cause ring jitter
+    // Acoustic feedback & alignment interruption: unstable strings cause ring jitter and reset hold
     if (unstableCount > 0) {
       const jitter = Math.sin(gameState.time * 18) * unstableCount * 14 * dt;
       levelState.outerAngle = normalizeAngle(levelState.outerAngle + jitter);
       levelState.innerAngle = normalizeAngle(levelState.innerAngle - jitter);
+      if (levelState.completionHoldTime > 0) {
+        levelState.completionHoldTime = 0;
+        playTone(130, 0.16, 0.06, 'sawtooth');
+      }
     }
   }
 
@@ -3367,14 +3617,21 @@ function renderPlayingScreen(w, h) {
         : 'Drag any of the 3 rings — or use A/D (Outer), W/S (Middle), ←/→ (Inner) — Precision: ±3.5°.';
     ctx.fillText(tutText, w * 0.5, tutY + 31);
     if (levelState.currentLevel === 6) {
-    const st = levelState.strings[levelState.selectedStringIndex];
-    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) {
-      st.tension = Math.min(1, st.tension + 0.45 * dt);
+    const idx = levelState.selectedStringIndex;
+    const st = levelState.strings[idx];
+    let keyDelta = 0;
+    if (gameState.keys['KeyW'] || gameState.keys['ArrowUp']) keyDelta = 0.45 * dt;
+    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) keyDelta = -0.45 * dt;
+
+    if (keyDelta !== 0) {
+      st.tension = Math.min(1, Math.max(0, st.tension + keyDelta));
       st.vibration = 0.8;
-    }
-    if (gameState.keys['KeyS'] || gameState.keys['ArrowDown']) {
-      st.tension = Math.max(0, st.tension - 0.45 * dt);
-      st.vibration = 0.8;
+      if (idx > 0) {
+        levelState.strings[idx - 1].tension = Math.min(1, Math.max(0, levelState.strings[idx - 1].tension + keyDelta * 0.25));
+      }
+      if (idx < 2) {
+        levelState.strings[idx + 1].tension = Math.min(1, Math.max(0, levelState.strings[idx + 1].tension + keyDelta * 0.25));
+      }
     }
 
     let stableCount = 0;
@@ -3394,11 +3651,15 @@ function renderPlayingScreen(w, h) {
     }
     levelState.allStringsStable = stableCount === 3;
 
-    // Acoustic feedback: unstable strings cause ring jitter
+    // Acoustic feedback & alignment interruption: unstable strings cause ring jitter and reset hold
     if (unstableCount > 0) {
       const jitter = Math.sin(gameState.time * 18) * unstableCount * 14 * dt;
       levelState.outerAngle = normalizeAngle(levelState.outerAngle + jitter);
       levelState.innerAngle = normalizeAngle(levelState.innerAngle - jitter);
+      if (levelState.completionHoldTime > 0) {
+        levelState.completionHoldTime = 0;
+        playTone(130, 0.16, 0.06, 'sawtooth');
+      }
     }
   }
 
@@ -3462,6 +3723,11 @@ function renderPlayingScreen(w, h) {
       ctx.fillStyle = stateColor;
       ctx.fillText(st.state, panelX + 172, sy - 10);
 
+      // Dissonance zones (< 0.38 Loose, > 0.68 Excessive)
+      ctx.fillStyle = 'rgba(255, 107, 107, 0.18)';
+      ctx.fillRect(panelX + 24, sy, 180 * 0.38, 12);
+      ctx.fillRect(panelX + 24 + 180 * 0.68, sy, 180 * 0.32, 12);
+
       // Vibrating string line
       ctx.strokeStyle = stateColor;
       ctx.lineWidth = 2;
@@ -3482,6 +3748,15 @@ function renderPlayingScreen(w, h) {
       ctx.fill();
     });
     ctx.restore();
+
+    if (!levelState.allStringsStable) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(255, 120, 90, 0.92)';
+      ctx.font = `700 15px ${CONFIG.fonts.display}`;
+      ctx.textAlign = 'center';
+      ctx.fillText('⚠ DISSONANCE DETECTED — BALANCE STRINGS', w * 0.5, 44);
+      ctx.restore();
+    }
   }
 
   drawButton('mute', w - 250, 20, 110, 38, levelState.isMuted ? 'UNMUTE' : 'MUTE', () => {
