@@ -194,6 +194,9 @@ const levelState = {
   l9Tension: 0.52,
   dawnLimit: 120,
   dawnExpired: false,
+  // Level 10: Grand Observatory Finale state
+  l10TimeLimit: 150,
+  l10TimeOut: false,
   instruments: [
     { name: 'Astrolabe I', outerAngle: 20, innerAngle: 200, outerCalib: 8, innerCalib: -6, aligned: false },
     { name: 'Astrolabe II', outerAngle: 140, innerAngle: 310, outerCalib: -12, innerCalib: 10, aligned: false },
@@ -647,6 +650,23 @@ function startLevel(levelNum) {
       { name: 'Rigel', xNorm: 0.34, yNorm: 0.34, isKey: false, identified: false },
       { name: 'Sirius', xNorm: 0.66, yNorm: 0.34, isKey: true, identified: false },
     ];
+  } else {
+    levelState.levelName = 'The Grand Observatory';
+    levelState.totalObjectives = 3;
+    levelState.tolerance = 3.5;
+    levelState.ringSpeed = 85;
+    levelState.outerAngle = 10;
+    levelState.middleAngle = 130;
+    levelState.innerAngle = 250;
+    levelState.outerTarget = 45;
+    levelState.middleTarget = 165;
+    levelState.innerTarget = 285;
+    levelState.l9Freq = 380;
+    levelState.l9TargetFreq = 440;
+    levelState.l9Tension = 0.52;
+    levelState.temperature = 24;
+    levelState.l10TimeLimit = 150;
+    levelState.l10TimeOut = false;
   }
 }
 
@@ -1243,6 +1263,30 @@ function updateCurrentLevel(dt) {
       (tensionOk && freqOk ? 1 : 0);
   }
 
+  if (levelState.currentLevel === 10) {
+    if (levelState.elapsedTime >= levelState.l10TimeLimit && !levelState.isComplete) {
+      levelState.l10TimeOut = true;
+      return;
+    }
+    levelState.temperature = 24 + Math.sin(levelState.elapsedTime * 0.5) * 10;
+    if (gameState.keys['KeyQ']) levelState.l9Freq = Math.max(220, levelState.l9Freq - 60 * dt);
+    if (gameState.keys['KeyE']) levelState.l9Freq = Math.min(480, levelState.l9Freq + 60 * dt);
+    if (gameState.keys['KeyR']) levelState.l9Tension = Math.min(1, levelState.l9Tension + 0.4 * dt);
+    if (gameState.keys['KeyF']) levelState.l9Tension = Math.max(0, levelState.l9Tension - 0.4 * dt);
+
+    const thermalDrift = (levelState.temperature - 22) * 0.5;
+    levelState.outerAligned =
+      angleDiff(levelState.outerAngle + thermalDrift, levelState.outerTarget) <= levelState.tolerance;
+    levelState.middleAligned =
+      angleDiff(levelState.middleAngle, levelState.middleTarget) <= levelState.tolerance;
+    levelState.innerAligned =
+      angleDiff(levelState.innerAngle - thermalDrift, levelState.innerTarget) <= levelState.tolerance;
+    levelState.completedObjectives =
+      (levelState.outerAligned ? 1 : 0) +
+      (levelState.middleAligned ? 1 : 0) +
+      (levelState.innerAligned ? 1 : 0);
+  }
+
   const allAligned =
     levelState.currentLevel === 1 || levelState.currentLevel === 5
       ? levelState.outerAligned && levelState.innerAligned
@@ -1264,7 +1308,14 @@ function updateCurrentLevel(dt) {
                   levelState.l9Tension >= 0.38 &&
                   levelState.l9Tension <= 0.68 &&
                   Math.abs(levelState.l9Freq - levelState.l9TargetFreq) <= 8
-                : levelState.triangulationSuccess;
+                : levelState.currentLevel === 10
+                  ? levelState.outerAligned &&
+                    levelState.middleAligned &&
+                    levelState.innerAligned &&
+                    levelState.l9Tension >= 0.38 &&
+                    levelState.l9Tension <= 0.68 &&
+                    Math.abs(levelState.l9Freq - levelState.l9TargetFreq) <= 6
+                  : levelState.triangulationSuccess;
 
   if (allAligned && !levelState.obsFailed) {
     levelState.completionHoldTime += dt;
@@ -1364,6 +1415,8 @@ function updateCurrentLevel(dt) {
           playerState.unlockedLevels = 8;
         } else if (levelState.currentLevel === 8 && playerState.unlockedLevels < 9) {
           playerState.unlockedLevels = 9;
+        } else if (levelState.currentLevel === 9 && playerState.unlockedLevels < 10) {
+          playerState.unlockedLevels = 10;
         }
         playChordChime();
       }
@@ -3473,9 +3526,16 @@ function renderLevelCompleteScreen(w, h) {
     drawButton('menuComplete', w * 0.5 + 15, panelY + panelH - 72, 190, 44, 'MAIN MENU', () => {
       setScreen('title');
     });
+  } else if (levelState.currentLevel === 9) {
+    drawButton('nextLevel10', w * 0.5 - 205, panelY + panelH - 72, 190, 44, 'NEXT: LEVEL 10', () => {
+      startLevel(10);
+    });
+    drawButton('menuComplete', w * 0.5 + 15, panelY + panelH - 72, 190, 44, 'MAIN MENU', () => {
+      setScreen('title');
+    });
   } else {
     drawButton('replay', w * 0.5 - 205, panelY + panelH - 72, 190, 44, 'PLAY AGAIN', () => {
-      startLevel(9);
+      startLevel(10);
     });
     drawButton('menuComplete', w * 0.5 + 15, panelY + panelH - 72, 190, 44, 'MAIN MENU', () => {
       setScreen('title');
@@ -4220,6 +4280,35 @@ function renderPlayingScreen(w, h) {
     ctx.restore();
   }
 
+  if (levelState.currentLevel === 10 && !levelState.isComplete) {
+    const panelX = w - 285;
+    const panelY = 90;
+    ctx.save();
+    ctx.fillStyle = CONFIG.palette.panelBg;
+    ctx.strokeStyle = CONFIG.palette.brassLight;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.roundRect(panelX, panelY, 265, 150, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = CONFIG.palette.brassLight;
+    ctx.font = `600 13px ${CONFIG.fonts.display}`;
+    ctx.fillText('GRAND FINALE SYSTEMS', panelX + 16, panelY + 26);
+
+    ctx.font = `13px ${CONFIG.fonts.ui}`;
+    ctx.fillStyle = Math.abs(levelState.l9Freq - levelState.l9TargetFreq) <= 6 ? '#82e6aa' : CONFIG.palette.textPrimary;
+    ctx.fillText(`Freq (Q/E): ${Math.round(levelState.l9Freq)} / ${levelState.l9TargetFreq} Hz`, panelX + 16, panelY + 54);
+    ctx.fillStyle = levelState.l9Tension >= 0.38 && levelState.l9Tension <= 0.68 ? '#82e6aa' : '#ff8c69';
+    ctx.fillText(`Tension (R/F): ${Math.round(levelState.l9Tension * 100)}% (38-68%)`, panelX + 16, panelY + 80);
+    ctx.fillStyle = CONFIG.palette.textSecondary;
+    ctx.fillText(`Temp: ${Math.round(levelState.temperature)}°C`, panelX + 16, panelY + 106);
+    const tLeft = Math.max(0, levelState.l10TimeLimit - levelState.elapsedTime);
+    ctx.fillStyle = tLeft < 30 ? '#ff8c69' : CONFIG.palette.textSecondary;
+    ctx.fillText(`Time Left: ${tLeft.toFixed(1)}s`, panelX + 16, panelY + 132);
+    ctx.restore();
+  }
+
   drawButton('mute', w - 250, 20, 110, 38, levelState.isMuted ? 'UNMUTE' : 'MUTE', () => {
     levelState.isMuted = !levelState.isMuted;
   });
@@ -4228,14 +4317,18 @@ function renderPlayingScreen(w, h) {
     setScreen('title');
   });
 
-  if (levelState.obsFailed || levelState.mapFailed || levelState.timeOutL8 || levelState.dawnExpired) {
+  if (levelState.obsFailed || levelState.mapFailed || levelState.timeOutL8 || levelState.dawnExpired || levelState.l10TimeOut) {
     ctx.fillStyle = 'rgba(5, 8, 20, 0.78)';
     ctx.fillRect(0, 0, w, h);
     ctx.fillStyle = '#ff6b6b';
     ctx.font = `700 30px ${CONFIG.fonts.display}`;
     ctx.textAlign = 'center';
     ctx.fillText(
-      levelState.dawnExpired ? 'DAWN HAS ARRIVED' : levelState.timeOutL8 ? 'TIME EXPIRED' : 'OUT OF ATTEMPTS',
+      levelState.dawnExpired
+        ? 'DAWN HAS ARRIVED'
+        : levelState.timeOutL8 || levelState.l10TimeOut
+          ? 'TIME EXPIRED'
+          : 'OUT OF ATTEMPTS',
       w * 0.5,
       h * 0.44
     );
